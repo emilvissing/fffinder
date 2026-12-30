@@ -1,19 +1,22 @@
 //! Search engine: one `fff-search` index per search root, searched in
 //! parallel and merged by score. Folders outside every root get a temporary
 //! index on demand, so "search this folder" works anywhere. Apps come from
-//! an [`AppList`] instead of an index.
+//! an [`AppList`] instead of an index. Each root's index is saved on disk and
+//! answers after the next launch until the root has been scanned again.
 
 use crate::app_list::AppList;
 use crate::config::{SearchCase, SearchSettings};
 use crate::entry::{FileEntry, display_name};
 use crate::kind::{self, KindFilter};
 use crate::listing::{self, SortKey, SortOrder};
+use crate::saved_index::{Key, SavedIndexes};
 use fff_search::file_picker::FilePicker;
 use fff_search::{
-    Casing, Constraint, DirSearchConfig, FFFMode, FilePickerOptions, FrecencyTracker, FuzzyQuery,
-    FuzzySearchOptions, GitRecencyConfig, GrepConfig, GrepMode, GrepSearchOptions, MixedItemRef,
-    PaginationArgs, ParserConfig, QueryParser, QueryTracker, Score, SearchResult, SharedFilePicker,
-    SharedFrecency, SharedQueryTracker, WatchEvent, WatchEventKind, WatchId, WatchOptions,
+    Casing, Constraint, DirItem, DirSearchConfig, FFFMode, FilePickerOptions, FrecencyTracker,
+    FuzzyQuery, FuzzySearchOptions, GitRecencyConfig, GrepConfig, GrepMode, GrepSearchOptions,
+    MixedItemRef, PaginationArgs, ParserConfig, QueryParser, QueryTracker, Score, SearchResult,
+    SharedFilePicker, SharedFrecency, SharedQueryTracker, WatchEvent, WatchEventKind, WatchId,
+    WatchOptions,
 };
 use icu_normalizer::properties::{
     CanonicalCombiningClassMapBorrowed, CanonicalCompositionBorrowed,
@@ -24,9 +27,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::Range;
+use std::ops::{Deref, DerefMut, Range};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -48,7 +51,8 @@ pub struct EngineOptions {
     /// Folders whose apps "This Computer" searches find by name without
     /// indexing them (see [`AppList`]); empty for none.
     pub app_dirs: Vec<PathBuf>,
-    /// Directory for frecency/query-history databases; `None` disables them.
+    /// Directory for frecency/query-history databases and saved indexes;
+    /// `None` disables them.
     pub db_dir: Option<PathBuf>,
     /// Keep indexes live with filesystem watchers (when `search.watch` is on).
     pub watch: bool,
@@ -63,6 +67,11 @@ struct RootIndex {
     /// way (`/private/var/…` for `/var/…` on macOS).
     canonical: PathBuf,
     picker: SharedFilePicker,
+    /// The index saved by an earlier run, open only until `picker`'s first
+    /// scan ends.
+    saved: SharedFilePicker,
+    /// Live [`Watch`] subscriptions on this root, shared by its clones.
+    watches: Arc<AtomicUsize>,
     /// Its watcher reports to the engine's [`Changes`]. Shared by the
     /// copies of this index, which are all the one picker.
     followed: Arc<Mutex<bool>>,
@@ -79,30 +88,126 @@ impl RootIndex {
         FilePicker::new_with_shared_state(
             picker.clone(),
             frecency.clone(),
-            FilePickerOptions {
-                base_path: path.to_string_lossy().into_owned(),
-                mode: FFFMode::Neovim,
-                watch: watch && settings.watch,
-                follow_symlinks: settings.follow_symlinks,
-                enable_content_indexing: settings.content_index,
-                enable_mmap_cache: settings.preload_files,
-                git_recency: GitRecencyConfig {
-                    enabled: settings.git_recency,
-                    ..Default::default()
-                },
-                // Roots are chosen by the user, so home and `/` are allowed.
-                enable_fs_root_scanning: true,
-                enable_home_dir_scanning: true,
-                ..Default::default()
-            },
+            picker_options(path, watch, settings),
         )
         .map_err(|e| anyhow::anyhow!("cannot index {}: {e}", path.display()))?;
         Ok(RootIndex {
             path: path.to_path_buf(),
             canonical: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
             picker,
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
             followed: Arc::default(),
         })
+    }
+
+    /// In the background, open the index `files` holds for this root until
+    /// the scan just started ends, then save what the scan found.
+    fn restore_and_save(
+        &self,
+        files: Arc<SavedIndexes>,
+        frecency: SharedFrecency,
+        settings: &SearchSettings,
+    ) {
+        let root = self.clone();
+        let key = Key::new(&root.path, settings.follow_symlinks);
+        let options = picker_options(&root.path, false, settings);
+        let spawned = std::thread::Builder::new()
+            .name("saved-index".into())
+            .spawn(move || {
+                files.open(&key, &root.saved, &frecency, options);
+                root.picker.wait_for_scan(Duration::MAX);
+                if let Ok(mut saved) = root.saved.write() {
+                    *saved = None;
+                }
+                files.save(&key, &root.picker);
+            });
+        if let Err(err) = spawned {
+            log::warn!("restoring an index: {err}");
+        }
+    }
+
+    /// The index to search: the saved one while the first scan runs, if
+    /// there is one, else the live one.
+    fn read(&self) -> Result<impl Deref<Target = Option<FilePicker>> + '_, fff_search::Error> {
+        if self.scanning() {
+            let saved = self.saved.read()?;
+            if saved.is_some() {
+                return Ok(saved);
+            }
+        }
+        self.picker.read()
+    }
+
+    /// [`Self::read`], to change that index.
+    fn write(&self) -> Result<impl DerefMut<Target = Option<FilePicker>> + '_, fff_search::Error> {
+        if self.scanning() {
+            let saved = self.saved.write()?;
+            if saved.is_some() {
+                return Ok(saved);
+            }
+        }
+        self.picker.write()
+    }
+
+    /// Whether a search has an index to look through, live or saved.
+    fn searchable(&self) -> bool {
+        !self.scanning() || self.saved.read().is_ok_and(|saved| saved.is_some())
+    }
+
+    /// How many better indexes are still to come: the saved one and the
+    /// scan's, the scan's alone, or none.
+    fn pending(&self) -> usize {
+        usize::from(self.scanning()) + usize::from(!self.searchable())
+    }
+
+    /// Where this root's index can hold `item`, an item that left the disk
+    /// or came back, spelled the way fff spells `base`. A folder holding the
+    /// whole root gives `base`. Usually one spelling; two when the item was
+    /// reached through a link and fff found it under both.
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The item, as the caller spelled it and with links resolved
+    /// * `base` - The index's base path
+    ///
+    /// # Returns
+    ///
+    /// The spellings inside `base`; empty when the root holds none of them
+    fn spellings(&self, item: &Noted, base: &Path) -> Vec<PathBuf> {
+        let (path, real) = (item.path.as_path(), item.real.as_deref());
+        let holds_root = item.is_dir
+            && (self.path.starts_with(path)
+                || base.starts_with(path)
+                || real.is_some_and(|real| self.canonical.starts_with(real)));
+        if holds_root {
+            return vec![base.to_path_buf()];
+        }
+        let mut spellings = Vec::with_capacity(2);
+        let as_given = self.in_base(path, base);
+        if as_given.starts_with(base) {
+            spellings.push(as_given);
+        }
+        if let Some(rest) = real.and_then(|real| real.strip_prefix(&self.canonical).ok()) {
+            let resolved = base.join(rest);
+            if !spellings.contains(&resolved) {
+                spellings.push(resolved);
+            }
+        }
+        spellings
+    }
+
+    /// Whether a [`Watch`] subscription is live on this root. The engine's
+    /// own subscription ([`Self::follow`]) isn't one: it only counts
+    /// changes, and a folder that [`Engine::forget`] takes out before the
+    /// watcher sees it go is counted there.
+    fn is_watched(&self) -> bool {
+        self.watches.load(Ordering::Relaxed) > 0
+    }
+
+    /// Whether the index's watcher reports to the engine's [`Changes`].
+    fn follows(&self) -> bool {
+        *self.followed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Have the index's watcher report what it sees to `changes`, if it
@@ -191,9 +296,31 @@ impl RootIndex {
     }
 }
 
+/// How fff-search indexes `path` under `settings`.
+fn picker_options(path: &Path, watch: bool, settings: &SearchSettings) -> FilePickerOptions {
+    FilePickerOptions {
+        base_path: path.to_string_lossy().into_owned(),
+        mode: FFFMode::Neovim,
+        watch: watch && settings.watch,
+        follow_symlinks: settings.follow_symlinks,
+        enable_content_indexing: settings.content_index,
+        enable_mmap_cache: settings.preload_files,
+        git_recency: GitRecencyConfig {
+            enabled: settings.git_recency,
+            ..Default::default()
+        },
+        // Roots are chosen by the user, so home and `/` are allowed.
+        enable_fs_root_scanning: true,
+        enable_home_dir_scanning: true,
+        ..Default::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RootStatus {
     pub path: PathBuf,
+    /// Its first scan or a rescan is running. Searches use the index saved by
+    /// an earlier run meanwhile, when there is one.
     pub scanning: bool,
     /// Scanned and searchable, while fff-search still reads each file once
     /// to flag binaries, which takes minutes for a large folder.
@@ -257,7 +384,8 @@ pub struct SearchResponse {
     pub total_matched: usize,
     pub total_indexed: usize,
     pub elapsed: Duration,
-    /// True when some searched index was still scanning (results incomplete).
+    /// True when some searched index was still scanning (results incomplete,
+    /// or from a saved index).
     pub indexing: bool,
     /// More items matched than the limit let into `hits`.
     pub truncated: bool,
@@ -338,28 +466,156 @@ pub struct GrepResponse {
     pub more: bool,
 }
 
-/// A change subscription from [`Engine::watch`]; dropping it unsubscribes.
-pub struct Watch {
-    pub events: std::sync::mpsc::Receiver<Vec<WatchEvent>>,
-    subscriptions: Vec<(SharedFilePicker, WatchId)>,
+/// Items about to leave the disk, each noted as a folder or not while it can
+/// still be read. A folder is forgotten with a pass over its root's files,
+/// a file with one lookup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Leaving {
+    /// Each path, and whether it's a folder.
+    items: Vec<(PathBuf, bool)>,
 }
 
-impl Drop for Watch {
-    fn drop(&mut self) {
-        for (picker, id) in &self.subscriptions {
-            picker.unwatch(*id);
+impl Leaving {
+    /// Note `paths` before they're trashed or deleted.
+    ///
+    /// # Arguments
+    ///
+    /// * `paths` - Items the caller is about to remove; ones that don't exist
+    ///   are noted as files
+    ///
+    /// # Returns
+    ///
+    /// The items, for [`Leaving::gone`] once the removal is done
+    pub fn note<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>) -> Leaving {
+        Leaving {
+            items: paths
+                .into_iter()
+                .map(|path| {
+                    let path = path.as_ref();
+                    (path.to_path_buf(), path.is_dir())
+                })
+                .collect(),
+        }
+    }
+
+    /// The items that left the disk, once the removal is done. One that's
+    /// still there, as after a removal that stopped part way, is dropped.
+    ///
+    /// # Returns
+    ///
+    /// What [`Engine::forget`] takes out of the index
+    pub fn gone(self) -> Gone {
+        Gone {
+            items: self
+                .items
+                .into_iter()
+                .filter(|(path, _)| is_gone(path))
+                .map(|(path, is_dir)| Noted::new(path, is_dir))
+                .collect(),
         }
     }
 }
 
-/// What the indexes' watchers have reported since the engine started. The
-/// counts let a window see, for the price of reading two numbers, that a list
-/// it shows may be out of date. The files that came or went of late are kept
-/// by path as well, so a search can tell whether any of them is its business
+/// Whether nothing is at `path`, not even a broken link. Any other error,
+/// as from a network volume that stopped answering, counts as still there,
+/// so nothing that may exist leaves the list or the index.
+fn is_gone(path: &Path) -> bool {
+    matches!(
+        path.symlink_metadata(),
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+    )
+}
+
+/// `path` with the links in its folder resolved, to find it in an index
+/// that reached it another way, as `/private/tmp/x` for `/tmp/x`. The item's
+/// own name is kept, so an item that is itself a link isn't followed.
+/// `None` when its folder can't be read.
+fn real_spelling(path: &Path) -> Option<PathBuf> {
+    let folder = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(folder.join(path.file_name()?))
+}
+
+/// An item noted leaving the disk or coming back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Noted {
+    /// Spelled as the caller spelled it.
+    path: PathBuf,
+    /// From [`real_spelling`], read while the item's folder exists.
+    real: Option<PathBuf>,
+    is_dir: bool,
+}
+
+impl Noted {
+    fn new(path: PathBuf, is_dir: bool) -> Noted {
+        Noted {
+            real: real_spelling(&path),
+            path,
+            is_dir,
+        }
+    }
+}
+
+/// Items that left the disk, from [`Leaving::gone`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Gone {
+    items: Vec<Noted>,
+}
+
+impl Gone {
+    /// The paths that left.
+    ///
+    /// # Returns
+    ///
+    /// Each path, spelled as it was noted
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.items.iter().map(|item| item.path.as_path())
+    }
+
+    /// Whether nothing left, as when the removal failed at the first item.
+    ///
+    /// # Returns
+    ///
+    /// `true` when there's nothing for [`Engine::forget`] to do
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// A change subscription from [`Engine::watch`]; dropping it unsubscribes.
+pub struct Watch {
+    pub events: std::sync::mpsc::Receiver<Vec<WatchEvent>>,
+    subscriptions: Vec<Subscription>,
+}
+
+/// One root's part of a [`Watch`].
+struct Subscription {
+    picker: SharedFilePicker,
+    id: WatchId,
+    /// The root's [`RootIndex::watches`].
+    watches: Arc<AtomicUsize>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        for subscription in &self.subscriptions {
+            subscription.picker.unwatch(subscription.id);
+            subscription.watches.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// What the indexes' watchers have reported since the engine started, and
+/// what the engine was told has left the disk or come back to it where no
+/// watcher says so ([`Engine::forget`], [`Engine::remember`]). The counts
+/// let a window see, for the price of reading two numbers, that a list it
+/// shows may be out of date. The files that came or went of late are kept by
+/// path as well, so a search can tell whether any of them is its business
 /// before it runs again.
 #[derive(Default)]
 struct Changes {
-    /// Files added, removed and renamed so far. A rescan is one more.
+    /// Files added, removed and renamed so far. A rescan is one more, and so
+    /// is a folder that left an index, or came back to one, with the files
+    /// in it.
     listed: AtomicU64,
     /// Those and each report of a file written to, as far as Recents shows
     /// files where they are.
@@ -478,6 +734,30 @@ impl Changes {
         }
     }
 
+    /// Take in files that the engine was told have left the index of `base`
+    /// (`Removed`) or come back to it (`Created`), the way that index's
+    /// watcher reports a file that goes or comes. More of them than are kept
+    /// by path are one change that may be any search's business, as a rescan
+    /// is.
+    fn note_own(&self, base: &Path, kind: WatchEventKind, files: &[impl AsRef<Path>]) {
+        if files.len() > CHANGES_KEPT {
+            return self.rescan();
+        }
+        if files.is_empty() {
+            return;
+        }
+        let events: Vec<WatchEvent> = files
+            .iter()
+            .map(|path| WatchEvent {
+                path: path.as_ref().to_path_buf(),
+                kind,
+                from: None,
+            })
+            .collect();
+        self.reports(base.to_path_buf());
+        self.note(base, &events);
+    }
+
     /// Keep the name that a search of the folder `given` searched it by, or
     /// with `None` that it searched it as given.
     fn searched_as(&self, given: &Path, searched: Option<&Path>) {
@@ -516,6 +796,8 @@ pub struct Engine {
     queries: SharedQueryTracker,
     watch: bool,
     search: RwLock<SearchSettings>,
+    /// Where the roots' indexes are saved; `None` keeps them in memory only.
+    saved: Option<Arc<SavedIndexes>>,
     generation: AtomicU64,
     changes: Arc<Changes>,
 }
@@ -534,10 +816,17 @@ impl Engine {
             queries,
             watch: options.watch,
             search: RwLock::new(options.search),
+            saved: options
+                .db_dir
+                .map(|dir| Arc::new(SavedIndexes::new(dir.join("indexes")))),
             generation: AtomicU64::new(0),
             changes: Arc::default(),
         });
-        engine.set_roots(&options.roots);
+        // An app that holds its roots back at first still wants their saved
+        // indexes, which setting no roots would remove.
+        if !options.roots.is_empty() {
+            engine.set_roots(&options.roots);
+        }
         engine
     }
 
@@ -545,6 +834,7 @@ impl Engine {
     pub fn set_roots(&self, roots: &[PathBuf]) {
         let roots = normalize_roots(roots);
         let settings = self.search_settings();
+        self.keep_saved(&roots, &settings);
         let mut indexes = self.indexes.write().unwrap_or_else(|e| e.into_inner());
         let mut keep: Vec<RootIndex> = Vec::new();
         for root in &roots {
@@ -553,12 +843,46 @@ impl Engine {
                 continue;
             }
             match RootIndex::start(root, &self.frecency, self.watch, &settings) {
-                Ok(index) => keep.push(index),
+                Ok(index) => {
+                    if let Some(files) = self.saved.as_ref().filter(|_| settings.save_index) {
+                        index.restore_and_save(Arc::clone(files), self.frecency.clone(), &settings);
+                    }
+                    keep.push(index);
+                }
                 Err(err) => log::warn!("{err}"),
             }
         }
         indexes.roots = keep;
         self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Keep the saved indexes of `roots` and remove the others, or all of
+    /// them when `settings` turns saving off.
+    fn keep_saved(&self, roots: &[PathBuf], settings: &SearchSettings) {
+        let Some(files) = &self.saved else {
+            return;
+        };
+        let roots = roots.iter().filter(|_| settings.save_index);
+        files.keep(
+            roots
+                .map(|root| Key::new(root, settings.follow_symlinks))
+                .collect(),
+        );
+    }
+
+    /// Save every root's index as it is now, with what changed since its
+    /// scan, for the next launch to search until it has scanned again. A root
+    /// still on its first scan keeps the index saved before. Saving 260,000
+    /// files takes about 60 ms.
+    pub fn save_indexes(&self) {
+        let Some(files) = &self.saved else {
+            return;
+        };
+        let follow_symlinks = self.search_settings().follow_symlinks;
+        let roots = self.read_indexes().roots.clone();
+        for root in &roots {
+            files.save(&Key::new(&root.path, follow_symlinks), &root.picker);
+        }
     }
 
     /// Read apps from `dirs` from now on; empty stops finding apps.
@@ -592,17 +916,22 @@ impl Engine {
 
     /// Use new fff-search options. Changing how folders are indexed (symlinks,
     /// watching, git recency, content index, preloading) rebuilds every index.
+    /// Turning saving on saves them now, and turning it off removes the files.
     pub fn set_search_settings(&self, settings: SearchSettings) {
-        let reindex = {
+        let (reindex, saving) = {
             let mut current = self.search.write().unwrap_or_else(|e| e.into_inner());
             let reindex = current.index_options() != settings.index_options();
-            *current = settings;
-            reindex
+            let saving = current.save_index != settings.save_index;
+            *current = settings.clone();
+            (reindex, saving)
         };
         if reindex {
             let roots = self.roots();
             *self.indexes.write().unwrap_or_else(|e| e.into_inner()) = Indexes::default();
             self.set_roots(&roots);
+        } else if saving {
+            self.keep_saved(&self.roots(), &settings);
+            self.save_indexes();
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
@@ -629,32 +958,42 @@ impl Engine {
     }
 
     pub fn is_scanning(&self) -> bool {
-        self.roots_indexing() > 0
+        self.read_indexes().roots.iter().any(RootIndex::scanning)
     }
 
-    /// How many roots are still building their index. A search made while
-    /// one is can run again as soon as this drops.
-    pub fn roots_indexing(&self) -> usize {
-        self.read_indexes()
-            .roots
+    /// How many indexes a search in `scope` still waits for. Each time a
+    /// saved index opens or a scan ends this drops, and the same search can
+    /// find more; until then it would find the same again. Like a search of
+    /// the folder, it asks the disk where the folder is and takes the
+    /// indexes' locks, so it isn't for a window's thread.
+    ///
+    /// # Arguments
+    ///
+    /// * `scope` - The folder searched; `None` for every root
+    ///
+    /// # Returns
+    ///
+    /// 0 once every index covering `scope` is scanned
+    pub fn pending(&self, scope: Option<&Path>) -> usize {
+        let spelled = scope.and_then(|s| self.root_spelling(s));
+        self.indexes_for(spelled.as_deref().or(scope))
             .iter()
-            .filter(|root| root.scanning())
-            .count()
+            .map(RootIndex::pending)
+            .sum()
     }
 
-    /// Block until every root finished its initial scan, or `timeout` passes.
+    /// Block until every root can be searched, from its saved index or its
+    /// finished first scan, or `timeout` passes.
     pub fn wait_ready(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let pickers: Vec<SharedFilePicker> = self
-            .read_indexes()
-            .roots
-            .iter()
-            .map(|r| r.picker.clone())
-            .collect();
-        pickers.iter().all(|p| {
-            let left = deadline.saturating_duration_since(Instant::now());
-            p.wait_for_scan(left)
-        })
+        let roots = self.read_indexes().roots.clone();
+        while !roots.iter().all(RootIndex::searchable) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Create the index covering `scope` if needed and wait up to `timeout`
@@ -713,7 +1052,9 @@ impl Engine {
     /// How many changes the indexes have reported so far: the files added,
     /// removed or renamed, and those together with each report of a file
     /// written to, as far as Recents would show the files. A rescan counts
-    /// in both. They only grow, and reading them takes no lock, so a window
+    /// in both, and so does what [`Self::forget`] and [`Self::remember`]
+    /// are told has left the disk or come back, where no watcher says so to
+    /// a search. They only grow, and reading them takes no lock, so a window
     /// compares them with what it last saw as often as it likes.
     pub fn changes(&self) -> (u64, u64) {
         (
@@ -759,7 +1100,8 @@ impl Engine {
     /// # Returns
     ///
     /// The paths, or `None` when anything may have changed: the index was
-    /// rescanned, or more files came and went than are kept
+    /// rescanned, a folder left it or came back with the files in it, or
+    /// more files came and went than are kept
     pub fn changes_for(
         &self,
         req: &SearchRequest,
@@ -1119,7 +1461,7 @@ impl Engine {
         wide: bool,
     ) -> RootPart {
         let mut part = RootPart::default();
-        let Ok(guard) = root.picker.read() else {
+        let Ok(guard) = root.read() else {
             return part;
         };
         let Some(picker) = guard.as_ref() else {
@@ -1326,7 +1668,7 @@ impl Engine {
     pub fn glob(&self, pattern: &str, limit: usize) -> Vec<PathBuf> {
         let mut found = Vec::new();
         for root in &self.read_indexes().roots {
-            let Ok(guard) = root.picker.read() else {
+            let Ok(guard) = root.read() else {
                 continue;
             };
             let Some(picker) = guard.as_ref() else {
@@ -1364,7 +1706,7 @@ impl Engine {
             .map_or(0, |d| d.as_secs());
         let mut found: Vec<(u64, PathBuf, u64)> = Vec::new();
         for root in &self.read_indexes().roots {
-            let Ok(guard) = root.picker.read() else {
+            let Ok(guard) = root.read() else {
                 continue;
             };
             let Some(picker) = guard.as_ref() else {
@@ -1459,7 +1801,7 @@ impl Engine {
         }
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
         for (ix, root) in indexes.iter().enumerate() {
-            let Ok(guard) = root.picker.read() else {
+            let Ok(guard) = root.read() else {
                 continue;
             };
             let Some(picker) = guard.as_ref() else {
@@ -1645,7 +1987,7 @@ impl Engine {
             if items.len() >= limit {
                 break;
             }
-            let Ok(guard) = root.picker.read() else {
+            let Ok(guard) = root.read() else {
                 continue;
             };
             let Some(picker) = guard.as_ref() else {
@@ -1817,7 +2159,7 @@ impl Engine {
         let indexes = self.read_indexes();
         // `set_roots` leaves out roots inside others, so no file counts twice.
         for root in &indexes.roots {
-            let Ok(guard) = root.picker.read() else {
+            let Ok(guard) = root.read() else {
                 continue;
             };
             let Some(picker) = guard.as_ref() else {
@@ -1907,7 +2249,14 @@ impl Engine {
             match root.picker.watch(pattern, options, move |_, events| {
                 let _ = tx.send(events.to_vec());
             }) {
-                Ok(id) => subscriptions.push((root.picker.clone(), id)),
+                Ok(id) => {
+                    root.watches.fetch_add(1, Ordering::Relaxed);
+                    subscriptions.push(Subscription {
+                        picker: root.picker.clone(),
+                        id,
+                        watches: Arc::clone(&root.watches),
+                    });
+                }
                 Err(err) => last_error = Some(err),
             }
         }
@@ -1952,7 +2301,7 @@ impl Engine {
         });
         let roots = self.read_indexes().roots.clone();
         for root in roots.iter().filter(|r| path.starts_with(&r.path)) {
-            if let Ok(mut guard) = root.picker.write()
+            if let Ok(mut guard) = root.write()
                 && let Some(picker) = guard.as_mut()
             {
                 let _ = picker.update_single_file_frecency(path, tracker);
@@ -1965,6 +2314,213 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Take items that left the disk out of every index now, so searches,
+    /// Recents, and folder sizes stop showing them before a watcher reports
+    /// the removal, or when nothing watches. An item that's back on disk by
+    /// the time it gets to it, as after a quick Undo, is kept.
+    ///
+    /// Each folder the index holds costs a pass over its root's files (about
+    /// 120 ms for 3 million files) under the index's write lock, taken once
+    /// per folder so searches can run between passes; a folder it never
+    /// indexed, as one in the Trash usually is, costs a lookup. While a
+    /// [`Watch`] is live on a root, its folders are left to the watcher, so
+    /// subscribers get `removed` for each file inside. Run it off the UI
+    /// thread.
+    ///
+    /// What leaves an index here is counted in [`Self::changes`], so that
+    /// the lists made from that index are made again in every window. A file
+    /// counts as its watcher would report it, and where the index's watcher
+    /// reports to the engine already, the count is left to it. A folder that
+    /// went with files in it counts as a change that may be any search's
+    /// business: no watcher reports files the index has let go of already,
+    /// and nothing says which they were.
+    ///
+    /// # Arguments
+    ///
+    /// * `gone` - The items, spelled the way the root was given, the way
+    ///   search results spell it, or through links
+    ///
+    /// # Returns
+    ///
+    /// How many files left an index
+    pub fn forget(&self, gone: &Gone) -> usize {
+        if gone.is_empty() {
+            return 0;
+        }
+        let mut forgotten = 0;
+        for index in &self.all_indexes() {
+            // Asked before the index is locked: `follow` holds this flag's
+            // lock while it waits for the index's.
+            let follows = index.follows();
+            let mut files = Vec::new();
+            let mut folders = Vec::new();
+            let base;
+            {
+                let Ok(mut guard) = index.write() else {
+                    continue;
+                };
+                let Some(picker) = guard.as_mut() else {
+                    continue;
+                };
+                base = picker.base_path().to_path_buf();
+                let watcher_reports = picker.has_watcher() && index.is_watched();
+                // Each item is looked at again under the lock, so one put
+                // back since can't be lost, and the watcher can't add it
+                // back between the look and the removal.
+                for item in gone.items.iter().filter(|item| is_gone(&item.path)) {
+                    for path in index.spellings(item, &base) {
+                        // One lookup, which also catches a link to a folder
+                        // that was indexed as a file.
+                        if picker.remove_file_by_path(&path) {
+                            files.push(path);
+                        } else if item.is_dir
+                            && !watcher_reports
+                            && holds_folder(picker, &base, &path)
+                        {
+                            folders.push(path);
+                        }
+                    }
+                }
+            }
+            let mut emptied = 0;
+            for folder in &folders {
+                if let Ok(mut guard) = index.write()
+                    && let Some(picker) = guard.as_mut()
+                    && is_gone(folder)
+                {
+                    emptied += picker.remove_all_files_in_dir(folder);
+                }
+            }
+            forgotten += files.len() + emptied;
+            if emptied > 0 {
+                // Which files went with the folders isn't known, and any
+                // search may have listed one of them.
+                self.changes.rescan();
+            } else if !follows {
+                self.changes
+                    .note_own(&base, WatchEventKind::Removed, &files);
+            }
+        }
+        forgotten
+    }
+
+    /// Put items that came back on disk, as after Put Back or Undo, back into
+    /// the indexes that took them out and have no watcher to see them
+    /// return. Only files an index held before come back, so one it never
+    /// indexed, as a hidden file, stays out. Run it off the UI thread.
+    ///
+    /// A folder costs a pass over its root's files, under the read lock;
+    /// each file found is read again under the write lock, taken for a batch
+    /// at a time so searches can run between batches. fff brings back only
+    /// the folder that holds each file, so a folder holding nothing but
+    /// folders, or nothing at all, stays out of folder searches until a
+    /// Rescan, as it does when fff's own watcher sees it come back.
+    ///
+    /// What comes back is counted in [`Self::changes`], so that the lists
+    /// made from the indexes are made again in every window. The files that
+    /// come back into an index here count as a watcher would report them.
+    /// In an index that is left to its watcher the items themselves count,
+    /// as far as the watcher doesn't say so: it reports a file that returns
+    /// to where the index had it as one written to, which no search is told
+    /// of.
+    ///
+    /// # Arguments
+    ///
+    /// * `back` - Where the items are now, spelled any way [`Engine::forget`]
+    ///   takes
+    ///
+    /// # Returns
+    ///
+    /// How many files came back into an index
+    pub fn remember(&self, back: &[PathBuf]) -> usize {
+        /// Files read again per hold of the write lock.
+        const BATCH: usize = 256;
+        if back.is_empty() {
+            return 0;
+        }
+        let items: Vec<Noted> = back
+            .iter()
+            .map(|path| Noted::new(path.clone(), path.is_dir()))
+            .collect();
+        let mut remembered = 0;
+        for index in &self.all_indexes() {
+            let (base, found) = {
+                let Ok(guard) = index.read() else {
+                    continue;
+                };
+                let Some(picker) = guard.as_ref() else {
+                    continue;
+                };
+                let found = (!picker.has_watcher()).then(|| forgotten_files(index, picker, &items));
+                (picker.base_path().to_path_buf(), found)
+            };
+            let Some(found) = found else {
+                self.count_returned(index, &base, &items);
+                continue;
+            };
+            let mut returned = Vec::new();
+            for batch in found.chunks(BATCH) {
+                let Ok(mut guard) = index.write() else {
+                    break;
+                };
+                let Some(picker) = guard.as_mut() else {
+                    break;
+                };
+                returned.extend(
+                    batch
+                        .iter()
+                        .filter(|path| picker.handle_create_or_modify(path).is_some()),
+                );
+            }
+            remembered += returned.len();
+            self.changes
+                .note_own(&base, WatchEventKind::Created, &returned);
+        }
+        remembered
+    }
+
+    /// Count items that are back on disk for an index whose watcher takes
+    /// them in. A file counts as one that came, whether or not the watcher
+    /// reports to the engine, since it would report the file as written to.
+    /// A watcher reports the files of a folder that came as new ones, so a
+    /// folder is counted only where the watcher doesn't report to the
+    /// engine, and then as a change that may be any search's business:
+    /// nothing says which files it brings back.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - The index
+    /// * `base` - Its base path
+    /// * `items` - The items that came back, in this index or not
+    fn count_returned(&self, index: &RootIndex, base: &Path, items: &[Noted]) {
+        let mut files = Vec::new();
+        let mut folder = false;
+        for item in items.iter().filter(|item| !is_gone(&item.path)) {
+            let here = index.spellings(item, base);
+            match item.is_dir {
+                true => folder |= !here.is_empty(),
+                false => files.extend(here),
+            }
+        }
+        if folder && !index.follows() {
+            self.changes.rescan();
+        } else {
+            self.changes.note_own(base, WatchEventKind::Created, &files);
+        }
+    }
+
+    /// Every index, roots and temporary ones, cloned so no picker lock is
+    /// waited on while holding the list's.
+    fn all_indexes(&self) -> Vec<RootIndex> {
+        let indexes = self.read_indexes();
+        indexes
+            .roots
+            .iter()
+            .chain(&indexes.adhoc)
+            .cloned()
+            .collect()
     }
 
     fn read_indexes(&self) -> std::sync::RwLockReadGuard<'_, Indexes> {
@@ -3174,6 +3730,98 @@ fn keep_higher(hits: &mut Vec<RawHit>, more: Vec<RawHit>) {
 }
 
 /// fff returns `/`-separated relative paths on every OS.
+/// `dir` inside `base` the way fff stores folders: `/`-separated and ending
+/// in `/`, or empty for `base` itself.
+///
+/// # Returns
+///
+/// `None` when `dir` isn't inside `base`, or its name isn't UTF-8, which fff
+/// can't look up either
+fn folder_prefix(base: &Path, dir: &Path) -> Option<String> {
+    let rel = dir.strip_prefix(base).ok()?.to_str()?;
+    Some(match rel.is_empty() {
+        true => String::new(),
+        false => format!("{}/", fff_search::path_utils::to_canonical_slashes(rel)),
+    })
+}
+
+/// Whether `picker` holds a folder at or inside `dir`, taken out since or
+/// not. It's a binary search, where taking a folder out is a pass over
+/// every file, so a folder fff never indexed, as one in the Trash usually
+/// is, costs no pass.
+///
+/// # Arguments
+///
+/// * `picker` - The index
+/// * `base` - Its base path
+/// * `dir` - The folder, spelled the way fff spells `base`
+///
+/// # Returns
+///
+/// `true` when the folder may hold indexed files, as `base` always may
+fn holds_folder(picker: &FilePicker, base: &Path, dir: &Path) -> bool {
+    let Some(prefix) = folder_prefix(base, dir) else {
+        return false;
+    };
+    if prefix.is_empty() {
+        return true;
+    }
+    let dirs = picker.get_dirs();
+    // The scan's folders come first, sorted by path, which fff's own lookups
+    // rely on; folders a watcher added since follow them, unsorted.
+    let (scanned, added) = dirs.split_at(dirs.partition_point(|d| !d.is_overflow()));
+    let first = scanned.partition_point(|d| d.relative_path(picker) < prefix);
+    let inside = |d: &DirItem| d.relative_path(picker).starts_with(&prefix);
+    scanned.get(first).is_some_and(inside) || added.iter().any(inside)
+}
+
+/// The files `index` took out that `items`, items back on disk, hold: each
+/// item taken out itself, and every file taken out from inside a folder
+/// among them.
+///
+/// # Arguments
+///
+/// * `index` - The root whose files to look through
+/// * `picker` - Its index
+/// * `items` - The items that came back
+///
+/// # Returns
+///
+/// The files, spelled the way fff spells the index's base
+fn forgotten_files(index: &RootIndex, picker: &FilePicker, items: &[Noted]) -> Vec<PathBuf> {
+    let base = picker.base_path();
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for item in items {
+        for path in index.spellings(item, base) {
+            match picker.get_file_by_path(&path) {
+                Some(file) if file.is_deleted() => files.push(path),
+                Some(_) => {}
+                None if item.is_dir => folders.extend(folder_prefix(base, &path)),
+                None => {}
+            }
+        }
+    }
+    if !folders.is_empty() {
+        // Only files taken out are read for their paths, which keeps the
+        // pass cheap.
+        files.extend(
+            picker
+                .get_files()
+                .iter()
+                .filter(|file| file.is_deleted())
+                .map(|file| file.relative_path(picker))
+                .filter(|rel| {
+                    folders
+                        .iter()
+                        .any(|prefix| rel.starts_with(prefix.as_str()))
+                })
+                .map(|rel| join_rel(base, &rel)),
+        );
+    }
+    files
+}
+
 fn join_rel(base: &Path, rel: &str) -> PathBuf {
     let rel = rel.trim_end_matches('/');
     let mut path = base.to_path_buf();
@@ -3775,6 +4423,8 @@ mod tests {
             path: "/short/tree".into(),
             canonical: "/long/tree".into(),
             picker: SharedFilePicker::default(),
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
             followed: Arc::default(),
         };
         let base = Path::new("/long/tree");
@@ -3788,11 +4438,80 @@ mod tests {
     }
 
     #[test]
+    fn spells_an_item_the_way_fff_spells_the_root() {
+        // The root as given, as its links resolve, and as fff spells it.
+        let root = RootIndex {
+            path: "/given/tree".into(),
+            canonical: "/real/tree".into(),
+            picker: SharedFilePicker::default(),
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
+            followed: Arc::default(),
+        };
+        let base = Path::new("/fff/tree");
+        let spell = |path: &str, real: Option<&str>, is_dir: bool| {
+            root.spellings(
+                &Noted {
+                    path: path.into(),
+                    real: real.map(PathBuf::from),
+                    is_dir,
+                },
+                base,
+            )
+        };
+        let inside = base.join("a.txt");
+        assert_eq!(
+            spell("/given/tree/a.txt", None, false),
+            std::slice::from_ref(&inside)
+        );
+        assert_eq!(
+            spell("/fff/tree/a.txt", None, false),
+            std::slice::from_ref(&inside)
+        );
+        assert_eq!(
+            spell("/link/a.txt", Some("/real/tree/a.txt"), false),
+            std::slice::from_ref(&inside)
+        );
+        assert_eq!(
+            spell("/given/tree/a.txt", Some("/real/tree/b.txt"), false),
+            [inside, base.join("b.txt")],
+            "a link fff followed holds the item under both names"
+        );
+        for holder in ["/given", "/fff", "/given/tree"] {
+            assert_eq!(spell(holder, None, true), [base], "{holder}");
+        }
+        assert_eq!(spell("/link", Some("/real"), true), [base]);
+        assert_eq!(
+            spell("/given", None, false),
+            Vec::<PathBuf>::new(),
+            "a file holds nothing"
+        );
+        assert_eq!(
+            spell("/elsewhere/a.txt", None, false),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn folders_are_spelled_as_fff_stores_them() {
+        let base = Path::new("/base");
+        assert_eq!(folder_prefix(base, base).as_deref(), Some(""));
+        assert_eq!(folder_prefix(base, &base.join("a")).as_deref(), Some("a/"));
+        assert_eq!(
+            folder_prefix(base, &base.join("a/b")).as_deref(),
+            Some("a/b/")
+        );
+        assert_eq!(folder_prefix(base, Path::new("/other/a")), None);
+    }
+
+    #[test]
     fn a_folder_is_searched_by_the_names_its_index_has() {
         let root = |path: &str, canonical: &str| RootIndex {
             path: path.into(),
             canonical: canonical.into(),
             picker: SharedFilePicker::default(),
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
             followed: Arc::default(),
         };
         // The second is given through a link, as `/var` is one on macOS.
@@ -4507,6 +5226,303 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An engine indexing `root` alone, ready to search.
+    fn engine_on(root: &Path, watch: bool) -> Result<Arc<Engine>, String> {
+        let engine = Engine::new(EngineOptions {
+            roots: vec![root.to_path_buf()],
+            app_dirs: Vec::new(),
+            db_dir: None,
+            watch,
+            search: Default::default(),
+        });
+        match engine.wait_ready(Duration::from_secs(10)) {
+            true => Ok(engine),
+            false => Err(format!("{} wasn't indexed in time", root.display())),
+        }
+    }
+
+    /// The names of `items`, sorted.
+    fn names(items: &[IndexedItem]) -> Vec<String> {
+        let mut names: Vec<String> = items.iter().map(|i| display_name(&i.path)).collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn forgets_what_a_link_spells_another_way() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real");
+        let link = dir.join("link");
+        let away = dir.join("away");
+        std::fs::create_dir_all(real.join("T/work"))?;
+        std::fs::create_dir_all(&away)?;
+        std::fs::write(real.join("T/work/a.txt"), "1")?;
+        std::fs::write(real.join("T/work/b.txt"), "1")?;
+        std::os::unix::fs::symlink(&real, &link)?;
+        let engine = engine_on(&real.join("T/work"), false)?;
+
+        // A window that reached the root's files through the link.
+        let leaving = Leaving::note(&[link.join("T/work/a.txt")]);
+        std::fs::rename(real.join("T/work/a.txt"), away.join("a.txt"))?;
+        engine.forget(&leaving.gone());
+        assert_eq!(names(&engine.list(false, None, 0)), ["b.txt"]);
+
+        // A folder above the root, which takes all of it.
+        let leaving = Leaving::note(&[link.join("T")]);
+        std::fs::rename(real.join("T"), away.join("T"))?;
+        engine.forget(&leaving.gone());
+        assert_eq!(names(&engine.list(false, None, 0)), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn forgets_what_left_the_disk() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder/deeper"))?;
+        std::fs::write(dir.join("folder/inner.txt"), "123")?;
+        std::fs::write(dir.join("folder/deeper/more.txt"), "12")?;
+        std::fs::write(dir.join("gone.txt"), "1")?;
+        std::fs::write(dir.join("kept.txt"), "1")?;
+        let engine = engine_on(&dir, false)?;
+        // Search results spell a path the way fff-search spells the root,
+        // which on Windows is the root's long name.
+        let found = engine.search(&SearchRequest {
+            query: "gone".into(),
+            limit: 10,
+            ..Default::default()
+        });
+        let gone_as_found = found
+            .hits
+            .first()
+            .ok_or("the search found no gone.txt")?
+            .entry
+            .path
+            .clone();
+        let leaving = Leaving::note([
+            gone_as_found.clone(),
+            dir.join("folder"),
+            dir.join("kept.txt"),
+        ]);
+        std::fs::remove_file(dir.join("gone.txt"))?;
+        std::fs::remove_dir_all(dir.join("folder"))?;
+
+        let gone = leaving.gone();
+        let left: Vec<&Path> = gone.paths().collect();
+        assert_eq!(
+            left,
+            [gone_as_found.as_path(), &dir.join("folder")],
+            "kept.txt is still there"
+        );
+        assert_eq!(engine.forget(&gone), 3);
+
+        assert_eq!(names(&engine.list(false, None, 0)), ["kept.txt"]);
+        assert!(
+            names(&engine.list(true, None, 0))
+                .iter()
+                .all(|n| n != "folder" && n != "deeper")
+        );
+        let recents: Vec<String> = engine.recents(10).into_iter().map(|e| e.name).collect();
+        assert_eq!(recents, ["kept.txt"]);
+        assert!(
+            engine.folder_stats(&dir).sizes.is_empty(),
+            "no folder left to add up"
+        );
+        let found = engine.search(&SearchRequest {
+            query: "inner".into(),
+            limit: 10,
+            ..Default::default()
+        });
+        assert!(found.hits.is_empty(), "{:?}", found.hits);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_what_came_back_before_it_was_forgotten() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder"))?;
+        std::fs::write(dir.join("folder/inner.txt"), "1")?;
+        std::fs::write(dir.join("file.txt"), "1")?;
+        let engine = engine_on(&dir, false)?;
+        let leaving = Leaving::note([dir.join("file.txt"), dir.join("folder")]);
+        std::fs::remove_file(dir.join("file.txt"))?;
+        std::fs::remove_dir_all(dir.join("folder"))?;
+        let gone = leaving.gone();
+        // As Undo or Put Back does before a queued forget runs.
+        std::fs::create_dir_all(dir.join("folder"))?;
+        std::fs::write(dir.join("folder/inner.txt"), "1")?;
+        std::fs::write(dir.join("file.txt"), "1")?;
+
+        assert_eq!(engine.forget(&gone), 0);
+
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["file.txt", "inner.txt"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn remembers_what_came_back_after_it_was_forgotten() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-remember-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        let away = dir.join("away");
+        std::fs::create_dir_all(root.join("folder/deeper"))?;
+        std::fs::create_dir_all(root.join("nest/only"))?;
+        std::fs::create_dir_all(&away)?;
+        std::fs::write(root.join("file.txt"), "1")?;
+        std::fs::write(root.join("kept.txt"), "1")?;
+        std::fs::write(root.join("folder/inner.txt"), "1")?;
+        std::fs::write(root.join("folder/deeper/more.txt"), "1")?;
+        std::fs::write(root.join("nest/only/x.txt"), "1")?;
+        let engine = engine_on(&root, false)?;
+        let items = ["file.txt", "folder", "nest"];
+        let leaving = Leaving::note(items.map(|name| root.join(name)));
+        for name in items {
+            std::fs::rename(root.join(name), away.join(name))?;
+        }
+        assert_eq!(engine.forget(&leaving.gone()), 4);
+        assert_eq!(names(&engine.list(false, None, 0)), ["kept.txt"]);
+
+        // Put back, with a file the index never saw.
+        std::fs::write(away.join("folder/new.txt"), "1")?;
+        for name in items {
+            std::fs::rename(away.join(name), root.join(name))?;
+        }
+        let back = items.map(|name| root.join(name));
+
+        assert_eq!(engine.remember(&back), 4);
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["file.txt", "inner.txt", "kept.txt", "more.txt", "x.txt"],
+            "new.txt waits for a Rescan, as it would have without the Trash"
+        );
+        let folders = names(&engine.list(true, None, 0));
+        for folder in ["folder", "deeper", "only"] {
+            assert!(folders.iter().any(|f| f == folder), "{folders:?}");
+        }
+        let found = engine.search(&SearchRequest {
+            query: "inner".into(),
+            limit: 10,
+            ..Default::default()
+        });
+        assert_eq!(found.hits.len(), 1, "{:?}", found.hits);
+        assert_eq!(engine.remember(&back), 0, "nothing left to put back");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn finds_folders_named_around_the_separator() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-sorted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // `-` and `.` sort before `/`, and `0` after it.
+        for folder in ["a-b", "a.b", "a/sub", "a0", "ab"] {
+            std::fs::create_dir_all(dir.join(folder))?;
+            std::fs::write(dir.join(folder).join("f.txt"), "1")?;
+        }
+        let engine = engine_on(&dir, false)?;
+        {
+            let indexes = engine.read_indexes();
+            let root = indexes.roots.first().ok_or("the engine has no root")?;
+            let guard = root.picker.read()?;
+            let picker = guard.as_ref().ok_or("the root has no index")?;
+            let base = picker.base_path();
+            let holds = |rel: &str| holds_folder(picker, base, &base.join(rel));
+            for held in ["a", "a/sub", "a-b", "a.b", "a0", "ab"] {
+                assert!(holds(held), "{held}");
+            }
+            for not_held in ["a/su", "a/sub/f.txt/x", "b", "zz"] {
+                assert!(!holds(not_held), "{not_held}");
+            }
+            assert!(
+                holds_folder(picker, base, base),
+                "the root holds everything"
+            );
+            assert!(!holds_folder(picker, base, Path::new("/elsewhere")));
+        }
+
+        let leaving = Leaving::note([dir.join("a")]);
+        std::fs::remove_dir_all(dir.join("a"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        let left = engine.list(false, None, 0);
+        assert_eq!(left.len(), 4);
+        assert!(left.iter().all(|i| !i.path.starts_with(dir.join("a"))));
+
+        // A folder fff never indexed costs a lookup, not a pass.
+        let elsewhere = dir.join("a-b").join("missing");
+        let leaving = Leaving::note([elsewhere]);
+        assert_eq!(engine.forget(&leaving.gone()), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn only_what_is_missing_is_gone() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-is-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("file.txt"), "1")?;
+        assert!(!is_gone(&dir.join("file.txt")));
+        assert!(is_gone(&dir.join("missing.txt")));
+        assert!(
+            is_gone(&dir.join("file.txt/inside")),
+            "a file has nothing in it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn leaves_a_watched_folder_to_the_watcher() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-watched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder"))?;
+        std::fs::write(dir.join("folder/inner.txt"), "1")?;
+        std::fs::write(dir.join("file.txt"), "1")?;
+        let engine = engine_on(&dir, true)?;
+        let root = engine
+            .read_indexes()
+            .roots
+            .first()
+            .cloned()
+            .ok_or("the engine has no root")?;
+        assert!(root.picker.wait_for_watcher(Duration::from_secs(10)));
+        let watch = engine.watch("", &[])?;
+        assert!(root.is_watched());
+
+        let leaving = Leaving::note([dir.join("folder")]);
+        std::fs::remove_dir_all(dir.join("folder"))?;
+        assert_eq!(
+            engine.forget(&leaving.gone()),
+            0,
+            "the watcher takes the folder out, and says so"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut removed = false;
+        while !removed && let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(events) = watch.events.recv_timeout(left) else {
+                break;
+            };
+            removed = events.iter().any(|e| {
+                e.kind == fff_search::WatchEventKind::Removed && e.path.ends_with("inner.txt")
+            });
+        }
+        assert!(removed, "a watcher sends `removed` for the folder's file");
+
+        drop(watch);
+        assert!(!root.is_watched());
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
     #[test]
     fn a_root_inside_another_counts_once() {
         let dir = std::env::temp_dir().join(format!("fff-engine-nested-{}", std::process::id()));
@@ -4789,6 +5805,171 @@ mod tests {
             engine.changes_for(&search, 3..4, |_| false),
             Some(vec![PathBuf::from("/home/me/more notes.txt")])
         );
+    }
+
+    #[test]
+    fn what_the_engine_forgets_and_remembers_counts_as_a_change()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        let away = dir.join("away");
+        std::fs::create_dir_all(root.join("folder"))?;
+        std::fs::create_dir_all(&away)?;
+        for file in ["notes.txt", "kept.txt", "folder/inner.txt"] {
+            std::fs::write(root.join(file), "1")?;
+        }
+        // Nothing watches, so nothing else says what comes and goes.
+        let engine = engine_on(&root, false)?;
+        let search = |query: &str| SearchRequest {
+            query: query.into(),
+            limit: 10,
+            ..Default::default()
+        };
+        let (notes, kept) = (search("notes"), search("kept"));
+        let found = engine.search(&notes).hits;
+        let shown: Vec<PathBuf> = found.into_iter().map(|hit| hit.entry.path).collect();
+        assert_eq!(shown.len(), 1);
+        // What a search is told of the changes since the first `seen`.
+        let told = |req: &SearchRequest, seen: u64, lists: bool| {
+            let (now, _) = engine.changes();
+            engine.changes_for(req, seen..now, |path| {
+                lists && shown.iter().any(|s| s == path)
+            })
+        };
+
+        // A file that went is the business of the search that lists it.
+        let leaving = Leaving::note([root.join("notes.txt")]);
+        std::fs::rename(root.join("notes.txt"), away.join("notes.txt"))?;
+        assert_eq!(engine.changes(), (0, 0));
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(engine.changes(), (1, 1), "Recents showed it too");
+        assert_eq!(told(&notes, 0, true), Some(shown.clone()));
+        assert_eq!(told(&kept, 0, false), Some(vec![]), "and of no other");
+
+        // One that came back is the business of the search that could.
+        std::fs::rename(away.join("notes.txt"), root.join("notes.txt"))?;
+        assert_eq!(engine.remember(&[root.join("notes.txt")]), 1);
+        assert_eq!(engine.changes(), (2, 2));
+        assert_eq!(told(&notes, 1, false), Some(shown.clone()));
+        assert_eq!(told(&kept, 1, false), Some(vec![]));
+
+        // A folder takes its files with it, whichever they were.
+        let leaving = Leaving::note([root.join("folder")]);
+        std::fs::rename(root.join("folder"), away.join("folder"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(engine.changes(), (3, 3));
+        assert_eq!(
+            told(&kept, 2, false),
+            None,
+            "any search may have listed one"
+        );
+        std::fs::rename(away.join("folder"), root.join("folder"))?;
+        assert_eq!(engine.remember(&[root.join("folder")]), 1);
+        assert_eq!(engine.changes(), (4, 4));
+        let inner = engine.search(&search("inner")).hits;
+        assert_eq!(inner.len(), 1);
+        assert_eq!(
+            told(&search("inner"), 3, false),
+            Some(vec![inner[0].entry.path.clone()])
+        );
+
+        // What no index held changes nothing.
+        let leaving = Leaving::note([root.join("never.txt"), dir.join("elsewhere")]);
+        assert_eq!(engine.forget(&leaving.gone()), 0);
+        assert_eq!(engine.remember(&[root.join("kept.txt")]), 0);
+        assert_eq!(engine.changes(), (4, 4));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_the_watcher_reports_is_left_for_it_to_count() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("fff-engine-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder"))?;
+        for file in ["file.txt", "folder/inner.txt"] {
+            std::fs::write(dir.join(file), "1")?;
+        }
+        let engine = engine_on(&dir, false)?;
+        // As once the index's watcher reports to the engine.
+        let root = engine
+            .read_indexes()
+            .roots
+            .first()
+            .cloned()
+            .ok_or("the engine has no root")?;
+        *root.followed.lock().map_err(|err| err.to_string())? = true;
+
+        let leaving = Leaving::note([dir.join("file.txt")]);
+        std::fs::remove_file(dir.join("file.txt"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(engine.changes(), (0, 0), "the watcher will report it");
+
+        // It finds nothing left to report of a folder the index let go of.
+        let leaving = Leaving::note([dir.join("folder")]);
+        std::fs::remove_dir_all(dir.join("folder"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(engine.changes(), (1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn what_comes_back_where_a_watcher_takes_it_in_is_counted()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-returned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("folder"))?;
+        for file in ["root/file.txt", "root/folder/inner.txt", "outside.txt"] {
+            std::fs::write(dir.join(file), "1")?;
+        }
+        // Its index is left to its watcher, which nothing here sets off.
+        let engine = engine_on(&root, true)?;
+        let search = |query: &str| SearchRequest {
+            query: query.into(),
+            limit: 10,
+            ..Default::default()
+        };
+        // How many of the changes since the first `seen` are a search's.
+        let told = |query: &str, seen: u64| {
+            let (now, _) = engine.changes();
+            let matter = engine.changes_for(&search(query), seen..now, |_| false);
+            matter.map(|paths| paths.len())
+        };
+
+        assert_eq!(engine.remember(&[root.join("file.txt")]), 0);
+        assert_eq!(engine.changes(), (1, 1));
+        assert_eq!(told("file", 0), Some(1), "the search that could list it");
+        assert_eq!(told("inner", 0), Some(0));
+
+        // A folder brings back whichever files it holds.
+        assert_eq!(engine.remember(&[root.join("folder")]), 0);
+        assert_eq!(engine.changes(), (2, 2));
+        assert_eq!(told("file", 1), None);
+
+        // What isn't there, and what no index holds, changes nothing.
+        let nowhere = [root.join("missing.txt"), dir.join("outside.txt")];
+        assert_eq!(engine.remember(&nowhere), 0);
+        assert_eq!(engine.changes(), (2, 2));
+
+        // Once the watcher reports to the engine, it says which files a
+        // folder brought back. A file alone it would call written to.
+        let index = engine
+            .read_indexes()
+            .roots
+            .first()
+            .cloned()
+            .ok_or("the engine has no root")?;
+        *index.followed.lock().map_err(|err| err.to_string())? = true;
+        assert_eq!(engine.remember(&[root.join("folder")]), 0);
+        assert_eq!(engine.changes(), (2, 2));
+        assert_eq!(engine.remember(&[root.join("file.txt")]), 0);
+        assert_eq!(engine.changes(), (3, 3));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
@@ -5259,8 +6440,12 @@ mod tests {
         assert!(scoped.iter().all(|h| h.entry.is_dir));
         assert!(scoped.iter().any(|h| h.entry.name == "todo-archive"));
         // A glob stays a glob with a slash at its end, where it matches
-        // folders.
-        assert_eq!(find("archive oth*/", KindFilter::Folder), ["todo-archive"]);
+        // folders: here the ones right inside a folder that begins with
+        // `oth`, since a `*` stops at a slash.
+        assert_eq!(
+            find("archive oth*/*/", KindFilter::Folder),
+            ["todo-archive"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6308,7 +7493,7 @@ mod tests {
         });
         assert!(engine.wait_ready(Duration::from_secs(10)));
         assert!(!engine.is_scanning());
-        assert_eq!(engine.roots_indexing(), 0);
+        assert_eq!(engine.pending(None), 0);
 
         let res = engine.search(&SearchRequest {
             query: "atlas".into(),
@@ -8141,5 +9326,416 @@ mod tests {
         assert_eq!(grep("needle"), ["big.txt", "small.txt"]);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An empty folder for one test, holding `root` and `data`.
+    fn saved_dirs(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-saved-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (root, data) = (dir.join("root"), dir.join("data"));
+        std::fs::create_dir_all(root.join("folder"))?;
+        for file in ["kept.txt", "gone.txt", "folder/inner.txt"] {
+            std::fs::write(root.join(file), "1")?;
+        }
+        Ok((root, data))
+    }
+
+    /// An engine that saves the index of `root` in `data`.
+    fn saving_engine(root: &Path, data: &Path, watch: bool) -> Arc<Engine> {
+        Engine::new(EngineOptions {
+            roots: vec![root.to_path_buf()],
+            app_dirs: Vec::new(),
+            db_dir: Some(data.to_path_buf()),
+            watch,
+            search: Default::default(),
+        })
+    }
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The names of the files saved in `data`, sorted.
+    fn saved_files(data: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(data.join("indexes"))
+            .map(|dir| {
+                dir.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    // A save in progress writes to a hidden file first.
+                    .filter(|name| !name.starts_with('.'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// Scan `root` once and save its index, as a run of the app does.
+    fn save_once(root: &Path, data: &Path) {
+        let engine = saving_engine(root, data, false);
+        wait_until("the scan is saved", || saved_files(data).len() == 1);
+        drop(engine);
+    }
+
+    #[test]
+    fn a_saved_index_answers_until_the_scan_ends() -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("answers")?;
+        let first = saving_engine(&root, &data, false);
+        wait_until("the scan is saved", || saved_files(&data).len() == 1);
+        // A file added since the scan is saved beside it.
+        std::fs::write(root.join("added.txt"), "1")?;
+        if let Some(index) = first.read_indexes().roots.first()
+            && let Some(picker) = index.write()?.as_mut()
+        {
+            picker.handle_create_or_modify(root.join("added.txt"));
+        }
+        first.save_indexes();
+        assert_eq!(saved_files(&data).len(), 2);
+
+        // A root whose first scan never ends, with the saved index open.
+        let engine = engine_on(&root, false)?;
+        let settings = engine.search_settings();
+        let index = RootIndex {
+            path: root.clone(),
+            canonical: std::fs::canonicalize(&root)?,
+            picker: SharedFilePicker::default(),
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
+            followed: Arc::default(),
+        };
+        assert_eq!(index.pending(), 2, "a saved index and a scan are to come");
+        SavedIndexes::new(data.join("indexes")).open(
+            &Key::new(&root, false),
+            &index.saved,
+            &engine.frecency,
+            picker_options(&root, false, &settings),
+        );
+        engine.indexes.write().map_err(|err| err.to_string())?.roots = vec![index];
+
+        assert!(engine.wait_ready(Duration::ZERO), "it can be searched");
+        assert!(engine.is_scanning(), "and still says it's scanning");
+        assert_eq!(engine.pending(None), 1, "only the scan is to come");
+        let all = ["added.txt", "gone.txt", "inner.txt", "kept.txt"];
+        assert_eq!(names(&engine.list(false, None, 0)), all);
+        let found = engine.search(&SearchRequest {
+            query: "added".into(),
+            limit: 10,
+            ..Default::default()
+        });
+        assert!(found.indexing, "the window searches again after the scan");
+        assert_eq!(found.hits[0].entry.name, "added.txt");
+
+        // Trash and Put Back reach the saved index too.
+        let away = data.join("away");
+        let leaving = Leaving::note([root.join("folder"), root.join("added.txt")]);
+        std::fs::remove_file(root.join("added.txt"))?;
+        std::fs::rename(root.join("folder"), &away)?;
+        assert_eq!(engine.forget(&leaving.gone()), 2);
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["gone.txt", "kept.txt"]
+        );
+        std::fs::rename(&away, root.join("folder"))?;
+        assert_eq!(engine.remember(&[root.join("folder")]), 1);
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["gone.txt", "inner.txt", "kept.txt"]
+        );
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
+    }
+
+    #[test]
+    fn a_saved_index_answers_every_search_as_the_scanned_one_does()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-saved-every-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (root, data) = (dir.join("root"), dir.join("data"));
+        let (outside, apps) = (dir.join("outside"), dir.join("Applications"));
+        // Each with what it holds, which is also how the sizes differ.
+        for (file, text) in [
+            ("notes/todo.txt", "a needle\n"),
+            ("notes/todo-items/first.md", "one\n"),
+            ("meeting-notes/todo-agenda.txt", "agenda\n"),
+            ("other/notes-todo.txt", "x"),
+            ("Docs/Tax Return.pdf", "pdf"),
+            ("Docs/Tax Return 2024.pdf", "pdf 2024"),
+            ("Docs/budget.txt", "needle\nneedle\n"),
+            ("Docs/debug-test.log", "log"),
+            ("Docs/README.md", "read me\n"),
+            ("Docs/readme.txt", "read"),
+            ("Docs/safari-bookmarks.html", "<html>"),
+            // Its accents in one character each, and apart from the letters.
+            ("Docs/R\u{e9}sum\u{e9}.pdf", "cv"),
+            ("Finder/Re\u{301}sume\u{301}.pdf", "cv too"),
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().ok_or("a file in a folder")?)?;
+            std::fs::write(path, text)?;
+        }
+        std::fs::create_dir_all(&outside)?;
+        std::fs::write(outside.join("todo-elsewhere.txt"), "needle\n")?;
+        std::fs::create_dir_all(apps.join("Safari.app"))?;
+
+        let scanned = saving_engine(&root, &data, false);
+        wait_until("the scan is saved", || saved_files(&data).len() == 1);
+        // A root whose first scan never ends, with the saved index open.
+        let saved = engine_on(&root, false)?;
+        let index = RootIndex {
+            path: root.clone(),
+            canonical: std::fs::canonicalize(&root)?,
+            picker: SharedFilePicker::default(),
+            saved: SharedFilePicker::default(),
+            watches: Arc::default(),
+            followed: Arc::default(),
+        };
+        SavedIndexes::new(data.join("indexes")).open(
+            &Key::new(&root, false),
+            &index.saved,
+            &saved.frecency,
+            picker_options(&root, false, &saved.search_settings()),
+        );
+        saved.indexes.write().map_err(|err| err.to_string())?.roots = vec![index];
+        for engine in [&scanned, &saved] {
+            engine.set_app_dirs(std::slice::from_ref(&apps));
+        }
+
+        // An answer without how long it took and whether a scan was running.
+        let answer = |found: SearchResponse| SearchResponse {
+            elapsed: Duration::ZERO,
+            indexing: false,
+            ..found
+        };
+        let request = |query: &str| SearchRequest {
+            query: query.into(),
+            limit: 20,
+            ..Default::default()
+        };
+        // A sort that chooses among more matches than the limit.
+        let largest = SearchRequest {
+            sort: Some(SortOrder {
+                key: SortKey::Size,
+                ascending: false,
+            }),
+            limit: 2,
+            ..request("todo")
+        };
+        assert!(scanned.search(&largest).sort_chooses);
+        let requests = [
+            request("todo"),
+            request("tax return"),
+            request("README"),
+            request(r#""Tax Return""#),
+            request("*.md"),
+            request("notes/** todo"),
+            request("/notes/ todo"),
+            request("todo !notes/"),
+            request("r\u{e9}sum\u{e9}"),
+            request("re\u{301}sume\u{301}"),
+            request("resume"),
+            // A near miss, and one letter.
+            request("bduget"),
+            request("a"),
+            // An app, which no index holds, beside a file.
+            request("safari"),
+            SearchRequest {
+                kind: KindFilter::Folder,
+                ..request("notes")
+            },
+            SearchRequest {
+                kind: KindFilter::Document,
+                ..request("todo")
+            },
+            SearchRequest {
+                files_only: true,
+                ..request("notes")
+            },
+            largest,
+            SearchRequest {
+                scope: Some(root.join("notes")),
+                ..request("todo")
+            },
+            // The same folder, spelled another way than the index has it.
+            SearchRequest {
+                scope: Some(root.join("other/../notes")),
+                ..request("todo")
+            },
+        ];
+        for req in &requests {
+            let (was, is) = (scanned.search(req), saved.search(req));
+            assert!(!was.hits.is_empty(), "{:?} lists something", req.query);
+            assert!(!was.indexing, "{:?}", req.query);
+            assert!(is.indexing, "{:?}: the scan is still to come", req.query);
+            assert_eq!(answer(is), answer(was), "{:?}", req.query);
+            // A better index is still to come for the same search.
+            let scope = req.scope.as_deref();
+            assert_eq!(
+                (scanned.pending(scope), saved.pending(scope)),
+                (0, 1),
+                "{scope:?}"
+            );
+        }
+
+        // A folder outside the search locations has an index of its own,
+        // which is whole while the location's is still to come.
+        let elsewhere = SearchRequest {
+            scope: Some(outside.clone()),
+            ..request("todo")
+        };
+        for engine in [&scanned, &saved] {
+            assert!(engine.prepare(Some(&outside), Duration::from_secs(10)));
+        }
+        let (was, is) = (scanned.search(&elsewhere), saved.search(&elsewhere));
+        assert_eq!(is.hits.len(), 1);
+        assert!(!is.indexing);
+        assert_eq!(saved.pending(Some(&outside)), 0);
+        assert_eq!(answer(is), answer(was));
+
+        for (dirs, query) in [
+            (false, None),
+            (true, None),
+            (false, Some("todo")),
+            (true, Some("notes")),
+        ] {
+            let listed = names(&saved.list(dirs, query, 0));
+            assert!(!listed.is_empty(), "{dirs} {query:?}");
+            assert_eq!(listed, names(&scanned.list(dirs, query, 0)), "{query:?}");
+        }
+
+        let lines = |found: GrepResponse| {
+            let mut lines: Vec<(PathBuf, u64)> =
+                found.hits.into_iter().map(|h| (h.path, h.line)).collect();
+            lines.sort();
+            lines
+        };
+        let contents = GrepRequest {
+            patterns: vec!["needle".into()],
+            limit: 100,
+            ..Default::default()
+        };
+        let found = saved.grep(&contents);
+        assert!(found.indexing);
+        let found = lines(found);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found, lines(scanned.grep(&contents)));
+        // As the window searches, ready to be told to stop.
+        let go_on = Arc::new(AtomicBool::new(false));
+        assert_eq!(
+            found,
+            lines(saved.grep_cancellable(&contents, Some(&go_on)))
+        );
+        let in_notes = GrepRequest {
+            scope: Some(root.join("other/../notes")),
+            ..contents.clone()
+        };
+        let found = lines(saved.grep(&in_notes));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found, lines(scanned.grep(&in_notes)));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_restored_root_catches_up_and_is_watched() -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("catches-up")?;
+        save_once(&root, &data);
+        // Changes made while the app is closed.
+        std::fs::remove_file(root.join("gone.txt"))?;
+        std::fs::write(root.join("new.txt"), "1")?;
+
+        let engine = saving_engine(&root, &data, true);
+        wait_until("the scan ends", || !engine.is_scanning());
+        let listed = || names(&engine.list(false, None, 0));
+        assert_eq!(listed(), ["inner.txt", "kept.txt", "new.txt"]);
+
+        let index = engine.read_indexes().roots[0].clone();
+        wait_until("the saved index is closed", || {
+            index.saved.read().is_ok_and(|saved| saved.is_none())
+        });
+        assert!(index.picker.wait_for_watcher(Duration::from_secs(10)));
+        std::fs::write(root.join("later.txt"), "1")?;
+        wait_until("the watcher adds a file", || {
+            listed().contains(&"later.txt".to_string())
+        });
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
+    }
+
+    #[test]
+    fn a_restored_root_reports_its_changes_once_it_is_scanned()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("reports")?;
+        save_once(&root, &data);
+        let engine = saving_engine(&root, &data, true);
+        // The saved index has no watcher. The scanned one starts watching
+        // when it is finished, and is the one that is asked.
+        wait_until("the index reports its changes", || engine.follow_changes());
+        let (before, _) = engine.changes();
+        std::fs::write(root.join("later.txt"), "1")?;
+        wait_until("the new file is counted", || engine.changes().0 > before);
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
+    }
+
+    #[test]
+    fn a_damaged_saved_index_is_scanned_again() -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("damaged")?;
+        save_once(&root, &data);
+        let file = data.join("indexes").join(&saved_files(&data)[0]);
+        let whole = std::fs::read(&file)?;
+        std::fs::write(&file, &whole[..whole.len() / 2])?;
+
+        let engine = saving_engine(&root, &data, false);
+        wait_until("the scan ends", || !engine.is_scanning());
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["gone.txt", "inner.txt", "kept.txt"]
+        );
+        wait_until("a good index replaces it", || {
+            fff_search::LayerSnapshot::load(&file).is_ok()
+        });
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
+    }
+
+    #[test]
+    fn saved_indexes_go_with_their_root_or_the_setting() -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("removed")?;
+        save_once(&root, &data);
+        // Held back until Full Disk Access is settled.
+        let engine = Engine::new(EngineOptions {
+            roots: Vec::new(),
+            app_dirs: Vec::new(),
+            db_dir: Some(data.clone()),
+            watch: false,
+            search: Default::default(),
+        });
+        assert_eq!(saved_files(&data).len(), 1, "roots held back keep theirs");
+
+        // As a save cut short by a crash leaves behind.
+        let leftover = data.join("indexes/.tmp123");
+        std::fs::write(&leftover, "1")?;
+        engine.set_roots(std::slice::from_ref(&root));
+        assert!(!leftover.exists());
+        wait_until("the scan ends", || !engine.is_scanning());
+        let save = |on: bool| {
+            engine.set_search_settings(SearchSettings {
+                save_index: on,
+                ..engine.search_settings()
+            });
+        };
+        save(false);
+        engine.save_indexes();
+        assert!(saved_files(&data).is_empty(), "turned off");
+        save(true);
+        assert_eq!(saved_files(&data).len(), 1, "turned on");
+        engine.set_roots(&[]);
+        assert!(saved_files(&data).is_empty(), "the root was removed");
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
     }
 }

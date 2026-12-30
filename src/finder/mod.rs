@@ -415,6 +415,14 @@ struct Behind {
     stale: Option<Stale>,
     /// The list is being made again.
     catching_up: bool,
+    /// The engine's count as of the last time it took in what this window
+    /// told it had left the disk. The window dropped those items' rows by
+    /// itself, so news counted before this may be of nothing more.
+    own: u64,
+    /// The next time the list is made again it is for news that may be the
+    /// window's own, or because a better index is ready. Coming out as it
+    /// was then is no miss: neither says that changes pass the list by.
+    excused: bool,
     /// How many times in a row the list, made again, came out as it was.
     misses: u32,
     /// The looks to let pass before it is made again.
@@ -476,11 +484,17 @@ impl Behind {
     /// that keep leaving it as it was are followed less and less closely: it
     /// isn't made again for 1, 3, 7 and up to 127 looks, a little over four
     /// minutes, so that files coming and going elsewhere don't keep a search
-    /// running.
+    /// running. A list that was `excused` beforehand is held back no more
+    /// than it was.
     fn caught_up(&mut self, fresh: bool) {
         self.catching_up = false;
         self.looks_behind = 0;
-        self.misses = if fresh { 0 } else { self.misses + 1 };
+        let excused = std::mem::take(&mut self.excused);
+        self.misses = match (fresh, excused) {
+            (true, _) => 0,
+            (false, true) => self.misses,
+            (false, false) => self.misses + 1,
+        };
         self.wait = (1 << self.misses.min(7)) - 1;
     }
 
@@ -617,6 +631,8 @@ pub struct Finder {
     quick_look_focus: FocusHandle,
     /// Quick Look's own window, while it's open (outside `--term` mode).
     quick_look_window: Option<AnyWindowHandle>,
+    /// Quick Look's window is on its way.
+    quick_look_opening: bool,
     /// Type-to-select: the letters typed so far and when the last arrived.
     type_select: String,
     type_select_at: Option<std::time::Instant>,
@@ -896,6 +912,7 @@ impl Finder {
             explore: None,
             quick_look_focus: cx.focus_handle(),
             quick_look_window: None,
+            quick_look_opening: false,
             item_menu_at: None,
             message_button_clicked: false,
             presses: views::Presses::default(),
@@ -1675,17 +1692,8 @@ impl Finder {
                 // nothing selected.
                 let kept = |path: &&Path| others.contains(*path);
                 let another = !others.is_empty() && this.selected_among_rows().iter().any(kept);
-                let found: Vec<usize> = select
-                    .iter()
-                    .filter_map(|path| this.rows.iter().position(|r| r.entry.path == *path))
-                    .collect();
-                if !another && let Some((&first, rest)) = found.split_first() {
-                    this.selection.select_only(first);
-                    for &ix in rest {
-                        this.selection.toggle(ix);
-                    }
-                    this.scroll_to(first);
-                    this.select_row_in_columns(first, cx);
+                if !another {
+                    this.select_paths(&select, cx);
                 }
                 // For what stays selected too: its file may have come back
                 // another size or date, and its preview is read again then.
@@ -1694,6 +1702,24 @@ impl Finder {
             })
             .ok();
         });
+    }
+
+    /// Select the rows showing `paths`, with the first scrolled into view;
+    /// paths not shown are passed over. What follows from a new selection,
+    /// as its preview does, is left to the caller.
+    fn select_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let found: Vec<usize> = paths
+            .iter()
+            .filter_map(|path| self.rows.iter().position(|r| r.entry.path == *path))
+            .collect();
+        if let Some((&first, rest)) = found.split_first() {
+            self.selection.select_only(first);
+            for &ix in rest {
+                self.selection.toggle(ix);
+            }
+            self.scroll_to(first);
+            self.select_row_in_columns(first, cx);
+        }
     }
 
     /// Reload quietly what changed on disk: the folder the window shows,
@@ -1769,6 +1795,10 @@ impl Finder {
                 news = files.as_ref().is_none_or(|files| !files.is_empty());
                 if news {
                     self.results_behind.fell_behind(files);
+                    // A folder this window took off the disk is counted as
+                    // a change to anything. Its rows went with it, so the
+                    // search will come out as the window has it.
+                    self.results_behind.excused |= seen < self.results_behind.own;
                 }
             }
             self.results_behind.forgive_after_quiet(news);
@@ -2338,6 +2368,7 @@ impl Finder {
             false => self.results_behind = Behind::as_of(self.engine.changes().0),
         }
         let scope = self.searched_folder();
+        let scope_for_retry = scope.clone();
         let query = self.query.clone();
         let contents = self.search_contents;
         // A filter applies after the search, so fetch more for it to work on.
@@ -2376,15 +2407,19 @@ impl Finder {
                 })
                 .ok();
             }
-            let (rows, hits, stats) = cx
+            let (rows, hits, stats, pending, followed) = cx
                 .background_spawn(async move {
-                    if contents {
+                    // Counted before the search, so an index that opens while
+                    // it runs isn't missed.
+                    let pending = engine.pending(scope.as_deref());
+                    let mut followed = true;
+                    let (rows, hits, stats) = if contents {
                         content_search(&engine, &query, scope, request.limit, &abort)
                     } else {
                         let response = engine.search(&request);
                         // The results stay current only while the indexes
                         // say when they change.
-                        engine.follow_changes();
+                        followed = engine.follow_changes();
                         let rows = response
                             .hits
                             .into_iter()
@@ -2402,7 +2437,8 @@ impl Finder {
                             stopped: false,
                         };
                         (rows, HashMap::new(), stats)
-                    }
+                    };
+                    (rows, hits, stats, pending, followed)
                 })
                 .await;
             let retry = this
@@ -2464,27 +2500,32 @@ impl Finder {
                 })
                 .unwrap_or(false);
             if retry {
-                // The index is still being built: search again as soon as
-                // a location finishes indexing, or after a while anyway, as
-                // results from the rest come in. Asking takes each index's
-                // lock, which a scan may hold, so it's asked off the UI thread.
+                // Search again as soon as there's another index to look in:
+                // a saved one opened, or a location finished indexing. Asking
+                // takes each index's lock, which a scan may hold, so it's
+                // asked off the UI thread. A newer search drops this task.
                 let executor = cx.background_executor().clone();
                 cx.background_spawn(async move {
-                    let indexing = engine_for_retry.roots_indexing();
-                    for _ in 0..24 {
+                    while engine_for_retry.pending(scope_for_retry.as_deref()) >= pending.max(1) {
                         executor.timer(Duration::from_millis(25)).await;
-                        if engine_for_retry.roots_indexing() < indexing {
-                            break;
-                        }
                     }
                 })
                 .await;
                 this.update(cx, |this, cx| {
                     if this.search_gen == generation {
+                        // A quiet search stays quiet. This time it's made
+                        // for the index that is ready, not for news of files.
+                        this.results_behind.excused = quiet;
                         this.start_search(false, quiet.then_some(Stale::Everything), cx);
                     }
                 })
                 .ok();
+            } else if !followed {
+                // The answer came as soon as its index was built, which is
+                // before the index can say when a file comes or goes. A
+                // folder outside the search locations has only its searches
+                // to ask it to.
+                follow_once_watched(engine_for_retry, cx).await;
             }
         });
     }
@@ -2615,24 +2656,8 @@ impl Finder {
                 }
             }
             // fff-search starts watching an index's folders when the index
-            // is finished, which is about now and takes it a moment. From
-            // then on the index can say when a file comes or goes, which is
-            // what keeps results and Recents current, so it's asked to until
-            // it does. An index that never comes to watch is given up on.
-            for _ in 0..FOLLOW_TRIES {
-                let followed = cx
-                    .background_spawn({
-                        let engine = engine.clone();
-                        async move { engine.follow_changes() }
-                    })
-                    .await;
-                if followed {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(400))
-                    .await;
-            }
+            // is finished, which is about now and takes it a moment.
+            follow_once_watched(engine, cx).await;
         });
     }
 
@@ -4424,6 +4449,28 @@ const LEFT_BEHIND_STAY: Duration = Duration::from_millis(150);
 /// are finished, 400 ms apart: for half a minute.
 const FOLLOW_TRIES: usize = 75;
 
+/// Have the indexes report their changes once fff-search watches their
+/// folders, which it starts a moment after an index is finished. From then
+/// on an index can say when a file comes or goes, which is what keeps
+/// results and Recents current, so it's asked to until it does. An index
+/// that never comes to watch is given up on.
+async fn follow_once_watched(engine: Arc<Engine>, cx: &AsyncApp) {
+    for _ in 0..FOLLOW_TRIES {
+        let followed = cx
+            .background_spawn({
+                let engine = engine.clone();
+                async move { engine.follow_changes() }
+            })
+            .await;
+        if followed {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(400))
+            .await;
+    }
+}
+
 /// Read Recents from the index once it's ready, and have the index report
 /// its changes from here on, which is how Recents hears of the next ones.
 fn read_recents(engine: &Engine) -> Vec<FileEntry> {
@@ -5007,8 +5054,8 @@ impl Finder {
         // The other two do what a click in the scope bar does, and like it
         // they leave the keyboard where it is, so the search field goes on
         // taking letters. The files get it where the scope bar gives it to
-        // them, and when it is on the button itself, where a right click
-        // puts it: the button goes once the search finds something.
+        // them, and when it is on the button itself: the button goes once
+        // the search finds something.
         if self.files_focus.contains_focused(window, cx)
             || self.focus.is_focused(window)
             || !self.focus.contains_focused(window, cx)

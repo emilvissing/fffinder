@@ -1037,6 +1037,39 @@ fn a_result_renamed_here_isnt_searched_for_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_folder_trashed_among_the_results_doesnt_hold_the_search_back(cx: &mut TestAppContext) {
+    let fx = Fixture::new("search-follows-own-trash");
+    let folders = ["atlas old", "atlas older"];
+    for folder in folders {
+        std::fs::create_dir(fx.path(folder)).unwrap();
+        std::fs::write(fx.path(folder).join("plan.txt"), "x").unwrap();
+    }
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    ui.press(&cmd("f"));
+    ui.type_text("atlas");
+
+    // Two folders among the results go to the Trash from this window, which
+    // drops their rows at once. The index is told, and counts each folder
+    // as a change that may be any search's business. So the search runs
+    // again, and finds what the window already shows.
+    for folder in folders {
+        ui.click(item_id("row", &fx.path(folder)));
+        ui.press(&cmd("backspace"));
+        assert!(!lists(&ui, folder), "{:?}", ui.names());
+        ui.look_for_changes(2);
+    }
+
+    // Had those two counted as the search coming out as it was, it would
+    // be held back for three looks.
+    std::fs::write(fx.path("atlas-two.txt"), "x").unwrap();
+    ui.reindex();
+    ui.report_change(None, Some(&fx.path("atlas-two.txt")));
+    ui.look_for_changes(2);
+    assert!(lists(&ui, "atlas-two.txt"), "{:?}", ui.names());
+}
+
+#[gpui_kit::test]
 fn a_click_on_another_result_that_ends_a_rename_leaves_that_result_selected(
     cx: &mut TestAppContext,
 ) {
@@ -1462,6 +1495,66 @@ fn results_follow_what_a_watched_index_reports(cx: &mut TestAppContext) {
         pause();
         ui.look_for_changes(1);
         lists(&ui, "just made.txt")
+    });
+    assert!(listed, "{:?}", ui.names());
+}
+
+#[gpui_kit::test]
+fn results_in_a_folder_outside_the_search_locations_follow_its_files(cx: &mut TestAppContext) {
+    let fx = Fixture::new("search-follows-outside");
+    // A folder outside the search locations gets an index of its own the
+    // first time it's searched, and only its searches ask that index to
+    // report. This one holds enough that fff-search is still reading its
+    // files, and not yet watching it, when the search answers.
+    let outside = Fixture::new("search-follows-outside-folder");
+    for i in 0..3000 {
+        std::fs::write(outside.path(&format!("Projects/file {i}.txt")), "x").unwrap();
+    }
+    let options = Open {
+        watch: true,
+        ..Default::default()
+    };
+    let mut ui = Ui::open_with(cx, &fx.dir, options);
+    let engine = ui.engine();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(50));
+    ui.go_to(&outside.dir);
+    ui.update(|f, _, cx| f.set_scope(SearchScope::Folder, cx));
+    ui.press(&cmd("f"));
+    ui.type_text("atlas");
+
+    // The search runs again as soon as the index is built.
+    assert!(engine.prepare(
+        Some(outside.dir.as_path()),
+        std::time::Duration::from_secs(20)
+    ));
+    ui.settle();
+    assert!(lists(&ui, "Project Atlas.txt"), "{:?}", ui.names());
+
+    // The index starts watching a moment later, in its own time, and the
+    // search goes on asking it to report until it does: every 400 ms for
+    // half a minute, so the clock goes no faster than lets it keep asking
+    // through all of the ten seconds this waits. A file made after that is
+    // counted.
+    let counted_before = engine.changes().0;
+    let counted = (0..200).any(|n| {
+        std::fs::write(outside.path(&format!("made {n}.txt")), "x").unwrap();
+        pause();
+        ui.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        ui.cx.run_until_parked();
+        engine.changes().0 > counted_before
+    });
+    assert!(
+        counted,
+        "the search didn't have the folder's index report its changes"
+    );
+
+    std::fs::write(outside.path("atlas-two.txt"), "x").unwrap();
+    let listed = (0..200).any(|_| {
+        pause();
+        ui.look_for_changes(1);
+        lists(&ui, "atlas-two.txt")
     });
     assert!(listed, "{:?}", ui.names());
 }
@@ -2400,18 +2493,26 @@ fn a_window_opened_with_here_shows_nothing_from_outside_its_folder(cx: &mut Test
     // only in its folder before that first search has answered.
     let open = |ui: &mut Ui, words: &str| -> Vec<String> {
         let start = Location::Folder(ui.dir.join("Projects"));
-        let finder = ui.cx.update(|cx| {
-            let (_, finder) =
-                fffinder::open_window(start, Some(words.into()), None, cx).expect("a window");
-            finder.update(cx, |f, cx| f.search_here(cx));
-            finder
-        });
+        let opening = ui
+            .cx
+            .update(|cx| fffinder::open_window_here(start, Some(words.into()), None, cx));
+        let (_, finder) = ui
+            .cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("a window");
+        let listed = |ui: &Ui| -> Vec<String> {
+            finder.read_with(ui.cx, |f, _| {
+                assert_eq!(f.search_scope(), SearchScope::Folder);
+                let rows = f.rows_for_test().iter();
+                rows.map(|r| r.entry.name.clone()).collect()
+            })
+        };
+        // The window is narrowed by the time it's there.
+        let at_once = listed(ui);
+        assert!(!at_once.contains(&"Budget.csv".to_string()), "{at_once:?}");
         ui.settle();
-        finder.read_with(ui.cx, |f, _| {
-            assert_eq!(f.search_scope(), SearchScope::Folder);
-            let rows = f.rows_for_test().iter();
-            rows.map(|r| r.entry.name.clone()).collect()
-        })
+        listed(ui)
     };
 
     let found = open(&mut ui, "atlas");

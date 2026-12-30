@@ -201,31 +201,29 @@ impl<'a> Ui<'a> {
         let start = Location::Folder(dir.to_path_buf());
         let picker = options.picker;
         let (handle, view, workspace) = if options.workspace {
-            let (handle, workspace) = cx
-                .update(|cx| {
-                    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                        let view = cx.new(|cx| {
-                            fffinder::workspace::Workspace::new(start, None, picker, window, cx)
-                        });
-                        let focus = view.read(cx).active().read(cx).files_focus_handle();
-                        focus.focus(window, cx);
-                        view
-                    })
+            let opening = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    let view = cx.new(|cx| {
+                        fffinder::workspace::Workspace::new(start, None, picker, window, cx)
+                    });
+                    let focus = view.read(cx).active().read(cx).files_focus_handle();
+                    focus.focus(window, cx);
+                    view
                 })
-                .unwrap();
+            });
+            let (handle, workspace) = cx.foreground_executor().block_test(opening).unwrap();
             let view = workspace.read_with(cx, |w, _| w.active().clone());
             (handle, view, Some(workspace))
         } else {
-            let (handle, view) = cx
-                .update(|cx| {
-                    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                        let view = cx.new(|cx| Finder::new(start, None, picker, window, cx));
-                        let focus = view.read(cx).files_focus_handle();
-                        focus.focus(window, cx);
-                        view
-                    })
+            let opening = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    let view = cx.new(|cx| Finder::new(start, None, picker, window, cx));
+                    let focus = view.read(cx).files_focus_handle();
+                    focus.focus(window, cx);
+                    view
                 })
-                .unwrap();
+            });
+            let (handle, view) = cx.foreground_executor().block_test(opening).unwrap();
             (handle, view, None)
         };
         let root = dir.to_path_buf();
@@ -887,13 +885,40 @@ impl<'a> Ui<'a> {
         items.into_iter().map(|(_, label)| label).collect()
     }
 
-    /// Click the open menu's item labelled `label`.
-    pub fn click_menu_item(&mut self, label: &str) {
-        let item = self
-            .snapshots()
+    /// The open menu's item labelled `label`, if it has one.
+    fn menu_item(&mut self, label: &str) -> Option<ElementSnapshot> {
+        self.snapshots()
             .into_iter()
             .find(|s| s.role() == Some(gpui_kit::Role::MenuItem) && s.label() == Some(label))
+    }
+
+    /// Click the open menu's item labelled `label`. A menu with many items
+    /// scrolls, and an item past its edge is scrolled to first, as with the
+    /// mouse wheel.
+    pub fn click_menu_item(&mut self, label: &str) {
+        let mut item = self
+            .menu_item(label)
             .unwrap_or_else(|| panic!("no menu item {label:?}; menu has {:?}", self.menu_labels()));
+        if !item.visible() {
+            // The menu the item is in: the innermost one, when it's a submenu.
+            let menu = self
+                .snapshots()
+                .into_iter()
+                .filter(|s| s.role() == Some(gpui_kit::Role::Menu))
+                .filter(|s| item.path().starts_with(s.path()))
+                .max_by_key(|s| s.path().len())
+                .unwrap_or_else(|| panic!("menu item {label:?} is in no menu"));
+            let (shown, at) = (menu.bounds(), item.bounds());
+            let room = px(8.);
+            let by = match at.bottom() > shown.bottom() {
+                true => shown.bottom() - at.bottom() - room,
+                false => shown.top() - at.top() + room,
+            };
+            self.scroll_point(shown.center(), point(px(0.), by));
+            item = self
+                .menu_item(label)
+                .unwrap_or_else(|| panic!("the menu closed before {label:?} was scrolled to"));
+        }
         assert!(item.visible(), "menu item {label:?} is not visible");
         let center = item.bounds().center();
         self.step(format!("click menu item {label:?}"), |window, cx| {

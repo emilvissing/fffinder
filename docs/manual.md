@@ -83,7 +83,7 @@ fffinder [PATH] [OPTIONS]
 - `--fps`, with `--term`, shows in the status bar how many frames a second reach the terminal.
 - `--software-rendering` draws with Mesa's software renderers instead of a GPU, on Linux. It only applies when it starts the app, not when it hands off to a running copy. See [Without a GPU](#without-a-gpu-wsl2-and-virtual-machines).
 
-Indexing starts as soon as the app starts. The first scan has to finish before "This Computer" searches return results.
+Indexing starts as soon as the app starts. The very first scan has to finish before "This Computer" searches return results; later launches search the [saved index](#when-the-index-is-ready) meanwhile.
 
 macOS asks before an app reads Desktop, Documents, or Downloads. To index those and other protected folders without prompts, give fffinder Full Disk Access in System Settings > Privacy & Security, then reopen it.
 
@@ -136,7 +136,7 @@ The file area shows a message when there is nothing to list:
 | The Trash Is Empty | The Trash is empty. |
 | No Items | The folder is empty, or none of the items in results sent from Nushell can be found any longer. |
 
-When the window goes to another place, the items of the place it left stay on screen for a moment, while the new place is read. A folder on a local disk is read at once, and its items take their place without the file area going empty in between. The items that stayed only show: a click in the file area does nothing, none of them can be picked up and dragged away, the arrow keys, type to select, and Select All select none of them, and a folder among them takes no drop. A place that takes longer than about a sixth of a second to read, as Recents does while the index is being built, or a folder on a slow network volume, shows placeholders from then until it has been read. The column view closes its columns at once instead.
+When the window goes to another place, the items of the place it left stay on screen for a moment, while the new place is read. A folder on a local disk is read at once, and its items take their place without the file area going empty in between. The items that stayed only show: a click in the file area does nothing, none of them can be picked up and dragged away, the arrow keys, type to select, and Select All select none of them, and a folder among them takes no drop. A place that takes longer than about a sixth of a second to read, as Recents does before the index is ready, or a folder on a slow network volume, shows placeholders from then until it has been read. The column view closes its columns at once instead.
 
 Open folders refresh on their own. Every two seconds fffinder checks each folder on screen: the one the window shows, folders opened in place in the list, and the column view's panes. It quietly reads again any that gained, lost, or renamed an item. The check happens off the window's thread, so a slow network volume can't freeze it. A file whose contents change in place keeps its old size and date, and with them its old [preview](#previews-and-quick-look), until something in its folder changes or you refresh. Search results and Recents keep up through the index instead, which watches the search locations. When it sees a file added, removed, or renamed, a search by name that lists the file, or could list it, runs again a few seconds later, once files have stopped coming, and shows its results if the file made a difference to them. If it made none, the list stays as it is, and a file in it that was saved since shows with its new size and date, though a save alone doesn't make the search run again. While files keep coming, it runs again every half minute or so. Nothing says that it's running, and what's selected stays selected. Files that come and go without changing the results make it run again less and less often, down to once in about four minutes, so a busy disk doesn't keep a search going. After a minute without such files, it keeps up closely again. Recents is read again the same way: a few seconds after the files it would show have stopped being added, removed, renamed, or written to, and every half minute or so while they haven't. A single file that is written to on and on, as a download is, isn't waited for: it goes first, and stays there however often it's written to, with the size and date it showed until Recents is read again. Changes that keep leaving Recents as it was make it read less often too, until they have stopped for a while. A search by contents can take seconds, so it waits for Refresh (Cmd+R), and so does a new near miss with a typo.
 
@@ -334,7 +334,7 @@ Each group has a header with its name and how many items it holds. Click the hea
 
 Type in the search field (Cmd+F) to search. Searches start 50 ms after you stop typing. Return searches right away and moves into the results, selecting the first one. Down Arrow in the search field also moves into the results. If the results aren't in yet, both keys wait for them and then move in. Typing on, or moving the caret, calls that off, and when nothing is found the keyboard stays in the search field. Return doesn't run a search again when its results are already in; Refresh (Cmd+R) does. Escape empties the search field, which ends the search, and the keyboard stays there for other words. Escape in an empty search field gives the keyboard to the files. Once the keyboard is in the results, Cmd+Return shows the selected one in its folder (see [Opening files](#opening-files)).
 
-From the first letter, the file area shows placeholders in place of the items it was showing, until the results are in. It does the same when you switch between Name and Contents. After that, the results stay while a search runs again, as when you type on, and so does No Results. A contents search can take seconds, so while one runs again No Results reads Searching… instead. Results for other words start at the top with nothing selected, and so do the results after you switch between This Computer and the folder, between Name and Contents, or to another kind. A search that runs again as it is, as with Refresh, while the index is being built, or when [files it lists come and go](#the-window), keeps what's selected and stays scrolled where it was. When you end a search, with Escape or by emptying the search field, the window is back where it was before the search: the same items are selected, and the view is scrolled to the same place. If you chose another view during the search, it also scrolls to the selected item.
+From the first letter, the file area shows placeholders in place of the items it was showing, until the results are in. It does the same when you switch between Name and Contents. After that, the results stay while a search runs again, as when you type on, and so does No Results. A contents search can take seconds, so while one runs again No Results reads Searching… instead. Results for other words start at the top with nothing selected, and so do the results after you switch between This Computer and the folder, between Name and Contents, or to another kind. A search that runs again as it is, as with Refresh, when a search location finishes indexing, or when [files it lists come and go](#the-window), keeps what's selected and stays scrolled where it was. When you end a search, with Escape or by emptying the search field, the window is back where it was before the search: the same items are selected, and the view is scrolled to the same place. If you chose another view during the search, it also scrolls to the selected item.
 
 Going somewhere else ends a search, and Back returns to it. That goes for opening a folder from the results, Show in Enclosing Folder, a click in the sidebar or the path bar, Go to Folder, and Enclosing Folder (Cmd+Up). The search comes back as you left it: the same words, in This Computer or the folder, by Name or Contents. Both choices stay as that search had them for what you search next, so **Search Only in "Folder name"** is on after a search in the folder comes back, and off after one in This Computer. It runs again, so the results are the ones there are now, from the top. If you came back from a folder that is one of the results, it is selected, and the view scrolls to it. Back during a search ends it and stays in the folder it was made in, and Forward brings it back. So from a folder opened from the results, Back leads to the results, then to the folder you searched from, then to the place before that, and Forward leads through the same three again. A search that comes back uses the kind and the Nushell filter chosen now, and its results are in relevance order. A [Smart Folder](#filters-and-smart-folders)'s search is the exception: it comes back with its own kind and filter, and nothing it searches with stays on after it. A search ended with Escape or by emptying the search field isn't one that Back or Forward returns to.
 
@@ -360,7 +360,7 @@ While a search is active, the scope bar shows the controls below. A click on Thi
 | `budget report` | Fuzzy words. Every word must match. Typos are allowed unless **Allow typos** is off. |
 | `"tax exemption"` | Quoted words. The name must have them as written, letters in a row. |
 | `*.pdf *.md` | Extensions. Several are ORed. |
-| `src/**/*.rs` | A glob against the path inside the search location. |
+| `src/**/*.rs` | A glob against the path inside the search location. `*` and `?` stop at a `/`, and a glob without a `/`, such as `*notes*`, is matched against the names of files alone, in any folder. |
 | `/notes/ todo` | Only paths inside a folder named `notes`. |
 | `main src/` | A folder filter written at the end. |
 | `git:modified` | Git status: `modified`, `untracked`, `staged`, `clean`. |
@@ -387,7 +387,7 @@ Search results always show where each item is. Searches can't filter by size or 
 
 ### When the index is ready
 
-The index is kept in memory, not on disk, so each time fffinder starts it walks the search locations again. On a Mac with about 310,000 files in the home folder, that takes about 3 seconds. Apps aren't indexed (see [Search locations](#search-locations)); indexing `/Applications` as well used to double the count, nearly all of it files inside app bundles. After the scan, fff-search reads each file once to flag binaries, which took about 3 minutes on that Mac; the sidebar says "Finishing index…" meanwhile, and searches find everything. A search typed before the scan ends shows results from each location as soon as it's indexed. After that, searches take milliseconds, and watching keeps the index current while fffinder runs.
+fffinder saves the index of each search location on disk when its scan ends and again when you quit. At the next launch, searches use the saved index within a moment (about 50 ms for 260,000 files) while fffinder walks the locations again to catch what changed in between. Until that walk ends, a search can miss files added while fffinder was closed; then it runs again on its own. On a Mac with about 310,000 files in the home folder, the walk takes about 3 seconds. Both indexes are in memory until it ends. Turn off **Save indexes on disk** in [Settings › Search engine](#search-engine) to keep the index in memory only, which also deletes the saved ones. Apps aren't indexed (see [Search locations](#search-locations)); indexing `/Applications` as well used to double the count, nearly all of it files inside app bundles. After the scan, fff-search reads each file once to flag binaries, which took about 3 minutes on that Mac; the sidebar says "Finishing index…" meanwhile, and searches find everything. Without a saved index, as on the first launch, a search typed before the scan ends shows results from each location as soon as it's indexed. After that, searches take milliseconds, and watching keeps the index current while fffinder runs.
 
 ### What the index skips
 
@@ -1030,10 +1030,11 @@ These are fff-search's options. Each change applies and saves right away.
 | Control | What it does | Saved as |
 | --- | --- | --- |
 | Follow symbolic links | Index what symbolic links point to. | `search.follow_symlinks` |
-| Watch folders for changes | Keep the indexes current while fffinder runs, and with them search results and Recents. Off, they update on Rescan. | `search.watch` |
+| Watch folders for changes | Keep the indexes current while fffinder runs, and with them search results and Recents. Off, they update on Rescan, except that items fffinder moves to the Trash or deletes leave them at once, and items it puts back from the Trash return at once. | `search.watch` |
 | Rank recent git changes higher | In a git repository, files from the last 10 commits rank higher. | `search.git_recency` |
 | Index file contents | After scanning, index file contents so content searches skip non-matching files sooner. Uses more memory. | `search.content_index` |
 | Keep often-used files in memory | Load the most-opened files into memory for faster content search. | `search.preload_files` |
+| Save indexes on disk | Save each location's index on disk, so searches work right after the next launch (see [When the index is ready](#when-the-index-is-ready)). Turning it off deletes the saved indexes. | `search.save_index` |
 | Allow typos | A search lists what has its words' letters in order. When none of those results has a word as typed, with its letters in a row, show near misses of the word as well: results where it has a typo. A typo is a letter that is wrong, missing, or one too many, or two letters side by side that have changed places. A word can have one typo, a word of eight letters or more two, and a word of three letters or fewer none. A word with a typo can't have gaps as well: its letters are together in the path, so `bduget` finds `budget.txt` and not `debug-test.log`. A word that a result does have as typed brings no near misses, so `main` doesn't list `mian.txt`. Off, a search lists only what has its words' letters in order. On by default. | `search.typos` |
 | Letter case in searches | For content searches, quoted words, and globs. **Smart** ignores case unless the text has a capital letter; **Match Case**; **Ignore Case**. | `search.case` |
 | Results shown | The most items a search lists: 100, 200, 500, 1000, 2000, or 5000. | `result_limit` |
@@ -1137,6 +1138,7 @@ The `search` record:
 | `git_recency` | `true` | Rank files from recent git commits higher. |
 | `content_index` | `false` | Index file contents after scanning. |
 | `preload_files` | `false` | Keep often-used files in memory for content search. |
+| `save_index` | `true` | Save the indexes on disk for the next launch. |
 | `typos` | `true` | Show near misses of a word, with a typo or two in it, when no result has the word as typed. |
 | `case` | `"smart"` | Content search case: `smart`, `sensitive`, or `insensitive`. |
 | `max_file_size_mb` | `10` | Content search skips bigger files. |
@@ -1212,7 +1214,7 @@ http get --unix-socket $sock 'http://localhost/v1/find?query=readme&limit=5'
 The settings folder holds `settings.json`, `actions.nu`, and `window.json`, which records where the last window was. It also holds `settings.bad.json` if a settings file ever couldn't be read; see [settings.json](#settingsjson). The data folder holds:
 
 - `run/`: the socket and `server.json`, removed on a normal quit.
-- `gui/`: the frecency and search-history databases that rank Recents and repeat searches.
+- `gui/`: the frecency and search-history databases that rank Recents and repeat searches, and `indexes/`, the saved index of each search location (about 25 MB for 260,000 files). They hold file names, sizes, and dates, not contents, and only you can read them. Deleting them only makes the next launch wait for its scan.
 - `icons/v2/`: Finder icons cached as PNGs on macOS, one per extension and one per app or special folder.
 - `trash.json`: on macOS, where each item fffinder moved to the Trash came from, for Put Back.
 - `folder_views.json`: the view and sort last chosen in each folder, up to 2000 folders. Deleting it forgets them and nothing else.
@@ -1251,7 +1253,7 @@ The app, its bundle, and its packages are named fffinder, all lowercase: the pac
 
 ## Building
 
-You need Rust 1.92 or newer, Nushell 0.116 for the scripts, and each platform's build tools and libraries below.
+You need Rust 1.95 or newer, Nushell 0.116 for the scripts, and each platform's build tools and libraries below.
 
 ### macOS
 

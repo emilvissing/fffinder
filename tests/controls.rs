@@ -14,7 +14,7 @@ use fffinder_core::{Appearance, GroupKey, KindFilter, SmartFolder, SortKey, View
 use gpui_kit::Action as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::{Focusable as _, KeyContext, TestAppContext};
+use gpui_kit::{Focusable as _, KeyContext, TestAppContext, point, px};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -451,7 +451,6 @@ fn sort_menu_items(cx: &mut TestAppContext) {
     assert_eq!(
         ui.menu_labels(),
         [
-            "Sort By",
             "Name",
             "Date Modified",
             "Date Created",
@@ -1962,15 +1961,18 @@ fn a_button_under_no_results_takes_no_keyboard_away_with_it(cx: &mut TestAppCont
         assert!(!on_the_button(&mut ui));
     }
 
-    // A right click gives a button the keyboard all the same. This one is
+    // Nor does a right click give the button the keyboard. This one is
     // gone once the search finds something, and the keyboard would be
-    // nowhere.
+    // nowhere. It stays where it is, here in the search field, where Down
+    // Arrow moves into the results.
+    ui.click("search");
     ui.right_click("empty-widen-scope");
-    assert!(on_the_button(&mut ui));
+    assert!(!on_the_button(&mut ui));
     ui.click("empty-widen-scope");
     assert_eq!(ui.names(), ["Budget.csv"]);
-    assert!(ui.files_focused());
+    assert_eq!(ui.snapshot("search").focused(), Some(true));
     ui.press("down");
+    assert!(ui.files_focused());
     assert_eq!(ui.selected(), ["Budget.csv"]);
 
     // With the browser itself focused, the keyboard is with no part of it.
@@ -1997,16 +1999,19 @@ fn a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard(
     ui.type_text("budget");
     assert!(ui.names().is_empty());
 
-    // A right click gives the button the keyboard. The toolbar's button
-    // then widens the search without it, and leaves the keyboard where it
-    // is, as buttons do: on a button that goes once something is found.
+    // A right click leaves the keyboard where it is, as a click on a button
+    // does: in the search field, and not on a button that goes once
+    // something is found. The toolbar's button then widens the search
+    // without it, and the keyboard is still in the search field, where Down
+    // Arrow moves into the results.
     ui.right_click("empty-widen-scope");
-    assert_eq!(ui.snapshot("empty-widen-scope").focused(), Some(true));
+    assert_eq!(ui.snapshot("empty-widen-scope").focused(), Some(false));
     ui.click("search-scope");
     assert_eq!(ui.names(), ["Budget.csv"]);
     assert!(!ui.exists("empty-widen-scope"));
-    assert!(ui.files_focused());
+    assert_eq!(ui.snapshot("search").focused(), Some(true));
     ui.press("down");
+    assert!(ui.files_focused());
     assert_eq!(ui.selected(), ["Budget.csv"]);
 }
 
@@ -3256,6 +3261,8 @@ fn settings_text_sizes(cx: &mut TestAppContext) {
 
     // Nushell text size has its own row; both reset from their labels.
     ui.press(&cmd(","));
+    // At this size the row can start below the dialog's edge.
+    ui.scroll("ui-text-bigger", point(px(0.), px(-60.)));
     ui.click("nu-text-bigger");
     assert_eq!(ui.read(|f| f.config().nu_font_size), 13.);
     assert_eq!(ui.snapshot("nu-text-reset").label(), Some("13 pt"));
@@ -3289,6 +3296,8 @@ fn settings_search_engine(cx: &mut TestAppContext) {
     );
     ui.click("git-recency");
     assert!(!search(&ui).git_recency);
+    ui.click("save-index");
+    assert!(!search(&ui).save_index);
     ui.click("typos");
     assert!(!search(&ui).typos);
 
