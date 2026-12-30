@@ -1,0 +1,47 @@
+diff --git a/src/finder/dialogs.rs b/src/finder/dialogs.rs
+index ae527c5..ddefc0d 100644
+--- a/src/finder/dialogs.rs
++++ b/src/finder/dialogs.rs
+@@ -343,7 +343,14 @@ impl Finder {
+             }),
+         );
+         let view = cx.entity();
++        // Return is Done: the button has the keyboard when the dialog opens.
++        let done = cx.focus_handle();
++        let first = std::cell::Cell::new(true);
+         window.open_dialog(cx, move |dialog, window, cx| {
++            if first.replace(false) {
++                done.focus(window, cx);
++            }
++            let done = done.clone();
+             let finder = view.read(cx);
+             let theme = cx.theme();
+             let muted = theme.muted_foreground;
+@@ -612,7 +619,7 @@ impl Finder {
+                         ),
+                 )
+                 .footer(
+-                    DialogFooter::new().child(DialogClose::new().child(Button::new("settings-done").primary().label("Done"))),
++                    DialogFooter::new().child(DialogClose::new().child(Button::new("settings-done").primary().label("Done").track_focus(&done))),
+                 )
+         });
+     }
+diff --git a/src/finder/trash.rs b/src/finder/trash.rs
+index b6cce15..3486418 100644
+--- a/src/finder/trash.rs
++++ b/src/finder/trash.rs
+@@ -504,8 +504,12 @@ impl Finder {
+         self.listing.retain(|entry| stays(&entry.path));
+         self.results.retain(|row| stays(&row.entry.path));
+         // Folders open in place in the list keep their own items.
+-        for folder in self.children.values_mut() {
+-            folder.entries.retain(|entry| stays(&entry.path));
++        for (dir, folder) in &mut self.children {
++            match stays(dir) {
++                true => folder.entries.retain(|entry| stays(&entry.path)),
++                // Its items are read again if it comes back.
++                false => folder.stamp = None,
++            }
+         }
+         self.rebuild_rows(cx);
+         self.select_paths(select, cx);

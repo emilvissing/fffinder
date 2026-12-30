@@ -34,3 +34,14 @@ named in their report.
 The app agent added two tests to tests/finder.rs, `a_folder_trashed_among_the_results_doesnt_hold_the_search_back` and
 `results_in_a_folder_outside_the_search_locations_follow_its_files`, so the list in tests-expected.txt now has
 **881 names: 878 passing and the three that fail as root**.
+
+## After the review's fixes (30 Dec)
+The agent that settled the three reviewers' findings added four tests and renamed one, so the list in
+tests-expected.txt now has **885 names: 882 passing and the three that fail as root**.
+Added: `the_icon_size_slider_leaves_the_keyboard_where_it_was` and
+`the_keys_work_on_when_a_button_goes_with_the_keyboard_on_it` (tests/controls.rs),
+`a_folder_trashed_in_one_window_doesnt_hold_anothers_search_back` (tests/finder.rs), and
+`engine::tests::a_folder_that_left_or_came_back_is_told_apart_from_a_rescan` (the core crate).
+Renamed, with its body as the app agent left it: `a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard`
+is now `a_button_under_no_results_that_goes_by_itself_leaves_the_keyboard_where_it_was`, which is what it shows since
+gpui-kit 1.1 (no mouse button puts the keyboard on that button any more).

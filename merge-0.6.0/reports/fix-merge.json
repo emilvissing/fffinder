@@ -1,0 +1,127 @@
+{
+ "status": "green",
+ "commit": "f3477a0014b89f6a20625fd8e8288f7683f7858b",
+ "verdicts": [
+  {
+   "id": "slider-takes-the-keyboard",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's test copied into /home/user/fffinder/tests at a1a22ef: FAILED ('the slider took the keyboard'); the same file ok on 5d53524 in /home/user/base-polish; FAILED on main. My probe /home/user/merge-notes/scratch/settle/zz_slider_probe.rs at a1a22ef: 'left on the track: size 96 files false focused [slider]', the same after a right press on the thumb, a middle press and a drag; a left press on the thumb leaves the files the keyboard (the thumb stops that press); during a rename the slider ends up with the keyboard; in split view a press on the other pane's slider puts the keyboard on that slider, where ours gives it to that pane's files. Outputs: slider-probe.{ours,merged}.txt.",
+   "action": "fixed",
+   "what": "src/finder/bars.rs: the slider sits in a div whose capture-phase mouse-down listener is Finder::keyboard_stays, ours' own rule for a press on what takes no keys, so the press is settled before the kit's slider can take the keyboard, and the split view rule holds too. Test tests/controls.rs the_icon_size_slider_leaves_the_keyboard_where_it_was (left, right and middle press; the search field goes on taking letters; the other pane's slider in split view): it failed before the fix at 'after a click on the slider', passes after it, and passes on 5d53524. With the fix every line of the probe equals ours' (presses, a drag, during a rename, split view, with a file's menu or the Sort menu open: slider-probe.fixed.txt, slider-menu.{ours,fixed}.txt). The slider is drawn where it was (bounds equal main's, bounds.*.txt; picture shots/cmp-icons.png). Not taken from the reviewer's fix: tab_stop(false). Tab reaching the slider is the kit's doing and no commit of ours is about it; the owner is told. One cost, known by reading only (gpui 0.3.0 src/elements/div.rs:3381): the track's pressed tint is not drawn when the press's default is prevented."
+  },
+  {
+   "id": "settings-return-removes-search-location",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's test at a1a22ef: FAILED after Return with 'left: [] right: [the search location]'; ok on 5d53524; FAILED the same way on main (his zz_fail_main.rs in /home/user/base-main). My probe scratch/settle/zz_dialogs_probe.rs at a1a22ef: 'settings / enter: opened: ... focused [dialog-0, remove-root]', 'after: dialog true ... roots 0', and the same for Space (dialogs.merged.txt); ours: 'after: dialog false ... roots 1' (dialogs.ours.txt).",
+   "action": "left",
+   "what": "Left as upstream's 0.6.0 has it: main alone does this. The first tab stop is the base's remove-root button in upstream's dialog under gpui-kit 1.1; none of ours' commits to dialogs.rs (ca4fbee, 60df179, 06d84e9, 66c919b, 4efa254, 7e8df53) is about Return in Settings, no record promises it, and the manual says only 'Done closes it'. The owner is told, with a fix I tried on the final tree (Done has the keyboard when Settings opens; the reviewer's test then passes): /home/user/merge-notes/scratch/settle/for-the-owner/settings-return-and-open-folder.patch, with a test in zz_optional_fixes.rs beside it."
+  },
+  {
+   "id": "dialogs-first-button-takes-return",
+   "verdict": "confirmed",
+   "evidence": "The same probe at a1a22ef: 'disk access / enter: opened: ... focused [dialog-0, disk-access-never]', 'after: dialog false ... asks false', and the same for Space; 'delete immediately / enter: opened: ... focused [cancel, dialog-0]', after it notes.txt is still on disk; 'empty trash / enter: after: ... trash 1'. On 5d53524 the check stays on after Return, and Return deletes the file and empties the Trash. The reviewer's two tests: FAILED at a1a22ef and on main, ok on 5d53524.",
+   "action": "left",
+   "what": "Left for the same reason: src/finder/disk_access.rs is main's file byte for byte, confirm_danger is the base's code, and no commit of ours is about a dialog's Return. The owner is told. My probe went through every dialog (Settings, Search Syntax, Get Info, Delete Immediately, Empty Trash, Full Disk Access, New File, Go to Folder, Connect to Server, Save Search, the gallery's rename, the name clash question) and found no other where Return or Space now does harm: those with a field keep the keyboard in the field, Get Info and Search Syntax have Done first, and the name clash question has Stop first."
+  },
+  {
+   "id": "open-folder-empty-after-undo",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's first test at a1a22ef: FAILED 'the folder is back and open, without its items'; ok on 5d53524; FAILED on main. My probe scratch/settle/zz_tree_probe.rs at a1a22ef: 'undone: [Budget.csv, notes.txt, Projects, Roadmap.md]', the same through three looks, 'refreshed: [.., Projects, atlas, second.txt, ..]'; with one look of the window between the Trash and Undo the items are there at once (tree.merged.txt). The second symptom is not something ours did right: zz_tree2_probe.rs on 5d53524 shows the trashed item's row still listed after Move to Trash ('trashed: [.., atlas, second.txt, Roadmap.md] selected [Roadmap.md]') and Undo selecting that stale row; after Cmd+R, where the row goes at once, ours doesn't select the item either ('undone: ... selected [Roadmap.md]', tree2.ours.txt). Upstream's 9b3b536 removes that stale row on purpose.",
+   "action": "left",
+   "what": "Left: it is upstream's drop_rows on main (it empties an open folder's cached items and keeps the folder's stamp; the reload that goes by the stamp is the base's), and no commit of ours is about open folders after Undo. The owner is told. The reviewer's fix (forget the stamp of an open folder that itself left) passes his test on the final tree and is in the same patch file."
+  },
+  {
+   "id": "actions-menu-opens-scrolled",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's test at a1a22ef (window 1100x420, Preview Pane on): FAILED 'the menu opened scrolled past New Folder'; ok on 5d53524; FAILED on main. git blame a1a22ef src/finder/toolbar.rs lines 940-966 and 1060-1066: every line of the menu, its .checked(..) items and its .scrollable(true).max_h(..) is from before the merge base.",
+   "action": "left",
+   "what": "Left: upstream's menu under gpui-kit 1.1, which opens a scrollable dropdown menu on its checked item and has no public switch for that; no commit of ours is about it. The owner is told."
+  },
+  {
+   "id": "button-test-cannot-fail",
+   "verdict": "confirmed",
+   "evidence": "Mutation at a1a22ef (`if true { return; }` first in Finder::keyboard_lost), then `cargo test --test controls -- a_button_under_no_results the_keys_work_on_when_a_history_menu_is_left_behind_by_its_button`: a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard ... ok, the_keys_work_on_when_a_history_menu_is_left_behind_by_its_button ... FAILED. The old state can't be staged for that button: kit 1.1 prevents the focus for every mouse button and the button is no tab stop. Only assistive technology can still focus it (gpui 0.3.0 src/window.rs:8111, Action::Focus), which a test can't send, so the code it reaches is not dead.",
+   "action": "fixed",
+   "what": "The test is renamed for what it shows, a_button_under_no_results_that_goes_by_itself_leaves_the_keyboard_where_it_was, with its body as the app agent left it. What it lost is pinned again by a new test, tests/controls.rs the_keys_work_on_when_a_button_goes_with_the_keyboard_on_it: Tab puts the keyboard on Hide Sidebar, Space presses it, the button goes with the sidebar, and the files have the keyboard (Down moves, Cmd+Alt+S shows the sidebar again). It passes on the final tree and on 5d53524, and with the same mutation it fails at files_focused, while the renamed test passes. The right-press handling on Back and Forward that the reviewer names as needless under kit 1.1 is left as it is; the owner is told."
+  },
+  {
+   "id": "commit-message-names-open-window-here",
+   "verdict": "confirmed",
+   "evidence": "grep at a1a22ef: src/lib.rs:157 and :312 call open_window_scoped(.., args.here / in_folder, ..); open_window_here (src/lib.rs:515) is called only at tests/finder.rs:2498; the narrowing is in the build closure of open_window_scoped (the `if here` block).",
+   "action": "fixed",
+   "what": "The message now says: '--here and \"in_folder\" narrow the window where it is made, in the closure that builds it (open_window_scoped), before the search it opens with can answer. open_window keeps upstream's signature, and the new open_window_here opens a window narrowed that way for a caller outside the library, as a test is.' No code changed."
+  },
+  {
+   "id": "stale-comment-search-tried-again-every-so-often",
+   "verdict": "confirmed",
+   "evidence": "tests/controls.rs:2316 at a1a22ef against the tail of start_search (src/finder/mod.rs:2502-2520): the search waits off the UI thread for Engine::pending to drop and runs again once. `grep -rn 'every so often' src tests docs` found only that line.",
+   "action": "fixed",
+   "what": "The comment reads 'Until the index is built the search waits for it. Refresh tries it now, and that search hasn't answered yet.' The test's code is untouched."
+  },
+  {
+   "id": "folder-trash-holds-back-other-windows-searches",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's test as tests/zz_settle.rs at a1a22ef: 'PROBE the new file was listed after 4 looks', panicked with 'two looks after it came: [\"Budget.csv\"]'. My version of it in tests/finder.rs failed before the fix: left [\"Budget.csv\"], right [\"Budget.csv\", \"budget-two.txt\"].",
+   "action": "fixed",
+   "what": "The engine marks the counts it makes itself for what it can't name: Changes::own and Changes::rescan_own, used where forget empties a folder, where count_returned counts a folder that came back, and for more than 512 files; Engine::own_since(seen) says whether one was counted since a look. check_index_for_changes excuses the rerun with it in every window. The app agent's marker for the one window (Behind::own, set in index_changed) is gone, so index_changed is upstream's again, and a look between the count and index_changed is covered too. Tests: tests/finder.rs a_folder_trashed_in_one_window_doesnt_hold_anothers_search_back fails without the fix and passes with it; with `false &&` put before own_since it and the acting window's test both fail. engine::tests::a_folder_that_left_or_came_back_is_told_apart_from_a_rescan fails when any one of the three call sites goes back to rescan(), and shows that a file alone and a watcher's rescan are not the engine's own. The reviewer's wider probes on the fixed tree: 2 looks after 0, 1, 2, 3, 4 and 6 folders, and with watching on in real time 3.0, 3.8 and 2.6 s after 0, 2 and 4 folders, which are ours' numbers."
+  },
+  {
+   "id": "changelog-globs-work-as-before",
+   "verdict": "refuted",
+   "evidence": "The reviewer's facts hold: his probe differs between 5d53524 and the merged tree as he says (Kind Folder `archive oth*/`: [other/todo-archive/] against []). But the same probe on main and on the merged tree (scratch/settle/glob.{main,merged}.txt) gives the same answer wherever only the glob decides: `*notes*`, `*notes*/`, `oth*/`, `oth*/*/`, `archive oth*/` under each kind. The lines that differ between main and merged are ours' own changes (letter case in `*taxex*`, how words beside a glob match, the kind filter).",
+   "action": "nothing-to-do",
+   "what": "The sentence is not untrue of the merged tree. It stands in an entry under [Unreleased], which is read against 0.6.0 below it, and 0.6.0 already matches globs this way: the folder filter change leaves globs as they were, which is what the sentence says. What a glob matches since fff-search 0.12.1 belongs to 0.6.0's section, which has to equal main's, and to the manual's glob row, which says it. Adding it to ours' entry would call a released change unreleased. The owner is told that no changelog entry describes it."
+  },
+  {
+   "id": "changelog-rescan-sentence-says-too-little",
+   "verdict": "confirmed",
+   "evidence": "The reviewer's probe as tests/zz_settle.rs at a1a22ef (the harness has watching off): after notes.txt is renamed to memo.txt and Roadmap.md duplicated in the window, 'search memo: []', 'search notes: [\"notes.txt\"]', 'search roadmap: [\"Roadmap.md\"]', and the same three looks later. So what fffinder itself renames and copies waits for Rescan too. Ours' sentence said so ('everything'), and the docs agent's correction no longer did.",
+   "action": "fixed",
+   "what": "CHANGELOG.md line 26 now ends '... and with Watch folders for changes off everything waits for Rescan, except what fffinder itself moves to the Trash, deletes, or puts back.' That is ours' sentence with upstream's exception, as the manual's Watch folders row has it. [Unreleased] still differs from ours' in two sentences only, the released sections equal main's (the diff from the docs report prints nothing), and checkmd.py finds 0 problems in the four files."
+  }
+ ],
+ "tests_added": [
+  "tests/controls.rs: the_icon_size_slider_leaves_the_keyboard_where_it_was",
+  "tests/controls.rs: the_keys_work_on_when_a_button_goes_with_the_keyboard_on_it",
+  "tests/finder.rs: a_folder_trashed_in_one_window_doesnt_hold_anothers_search_back",
+  "crates/fffinder-core/src/engine.rs: engine::tests::a_folder_that_left_or_came_back_is_told_apart_from_a_rescan"
+ ],
+ "tests_changed": [
+  {
+   "test": "a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard (tests/controls.rs)",
+   "change": "Renamed to a_button_under_no_results_that_goes_by_itself_leaves_the_keyboard_where_it_was. Its body is as in a1a22ef. In /home/user/merge-notes/tests-expected.txt the old name is replaced by the new one. The point the old name stood for is kept by the new test the_keys_work_on_when_a_button_goes_with_the_keyboard_on_it.",
+   "justified_by": "06fce3f (gpui-kit 1.1.0): gpui-component 1.1.0 src/button/button.rs:945-952 prevents the focus on a press of any mouse button, so the state the test was named for can't be staged; with Finder::keyboard_lost made to return at once the test still passed."
+  },
+  {
+   "test": "indexing_stays_while_the_search_is_tried_again (tests/controls.rs)",
+   "change": "Comment only: 'the search is tried again every so often' became 'the search waits for it'. No step and no assertion changed.",
+   "justified_by": "3fcaae6: the search on screen runs again when an index is ready, in place of a retry every 600 ms."
+  }
+ ],
+ "checks": {
+  "fmt": true,
+  "clippy": true,
+  "clippy_term": true,
+  "tests_passed": 882,
+  "term_tests_passed": 24,
+  "names_match_expected": true,
+  "nu_check": true
+ },
+ "for_the_owner": [
+  "Where the work is: origin/search-ui-polish is at a1a22ef, the merge as it was before this review (the task text called it unpushed; the remote-tracking branch and the orchestrator's notes say it was pushed at 22:38). The review's fixes are in the local, amended merge commit f3477a0 (same two parents), which is not pushed. They can reach the remote only as an ordinary commit on top of a1a22ef, never by a forced push; `git diff a1a22ef f3477a0` is its content: seven files.",
+  "Settings, from upstream's 0.6.0 (gpui-kit 1.1), not changed: Settings opens with the keyboard on the remove button of the first search location. Return or Space right after opening it removes that location, with its index and its saved index file, and a second press removes the next one. Before the merge Return closed Settings. A small fix is ready and tried (Done gets the keyboard when Settings opens): /home/user/merge-notes/scratch/settle/for-the-owner/settings-return-and-open-folder.patch. Upstream has the same fault, so it is worth reporting there.",
+  "Full Disk Access dialog on a Mac, from upstream, not changed: it opens with the keyboard on Don't Ask Again, so Return or Space turns the check at startup off for good (Settings > Privacy turns it on again). Before the merge Return only closed the dialog. This was driven on Linux through the same function, not on a Mac.",
+  "Delete Immediately and Empty Trash, from upstream, not changed: the question opens with the keyboard on Cancel, so Return and Space cancel, where Return used to delete. That is the safer default, but Shift+Delete then Return no longer deletes. Your choice: give the keyboard to the Delete button again, or keep Cancel and say so in the manual.",
+  "A folder open in the list, from upstream, not changed: moved to the Trash and put back within two seconds (Cmd+Backspace, Cmd+Z), it comes back open and empty, and stays so until Refresh or until it is closed and opened. Its items are on disk. The one-line fix is in the same patch file. Also: Undo of an item trashed inside an open folder lists it again at once but doesn't select it; before the merge it was selected only while its stale row was still on screen.",
+  "Menus, from gpui-kit 1.1, not changed: the item menu (22 entries) scrolls at half the window's height, so Rename to Move to Trash are below its edge; one line in item_menu in src/finder/menus.rs, `.scrollable(true).max_h(window.viewport_size().height - ui(16.))` as the Actions menu has, shows it whole. And in a window too short for the Actions menu (under about 520 pt, or with larger text), with Preview Pane or Split View on, that menu opens scrolled to the checked item, with New Folder, New File and New Tab above its edge.",
+  "The icon size slider: a click or drag on it no longer takes the keyboard from the files or the search field (fixed in this review; upstream's 0.6.0 still does that). Two things remain. The first Tab from the files in the icon view now goes to the slider, where the arrow keys resize the icons, and before it went to Hide Sidebar; `.tab_stop(false)` on the slider in src/finder/bars.rs would put it back. And the slider's track no longer brightens while it is pressed, a side effect of the fix.",
+  "Other keyboard changes that come with gpui-kit 1.1, seen in the reviewers' traces and not changed: a right click on a button no longer moves the keyboard to it; in a text field Shift+Insert pastes, Ctrl+Insert copies and Shift+Delete cuts; the first Down Arrow in a menu skips its header; focus rings are drawn whole.",
+  "Globs changed with fff-search 0.12.1 (upstream's 0.6.0): `*` and `?` stop at a `/`, and a glob without a `/`, such as `*notes*`, is matched against file names only, so Kind Folder with `*notes*` finds nothing (`**/*notes*/` does); a glob with a `/` is matched from the top of the search location. The manual's glob row says this. No changelog entry does: 0.6.0 says only 'Updated fff-search', and ours' entry on folder filters says 'globs work as before', which is true against 0.6.0. Whether to add an entry, or ask upstream to, is yours to decide.",
+  "Trash and index, from upstream: items moved to the Trash or deleted leave the list and the index at once, and Put Back, Undo and Redo bring them back, with Watch folders for changes on or off. From the merge: searches and Recents in other windows follow that within a few seconds. With watching off everything else still waits for Rescan, also what fffinder itself renames, copies, moves or creates: a search then finds the old name.",
+  "Searching while an index is built, from upstream: with a saved index a search answers at once after launch and runs again by itself when the scan ends, keeping selection and scroll position, in place of a retry every 600 ms. When the saved index finds nothing, the file area says 'Indexing…' until the scan ends. Upstream's own gap, seen by a reviewer in a probe: an item moved to the Trash while the first scan runs can show in results again after the scan, until Rescan.",
+  "New in the merge, in neither side before: a folder that fffinder moves to the Trash or puts back makes every name search on screen run again quietly, once, in every window, and that no longer slows the search's following of other changes (it did in other windows until this review). A search in a folder outside the search locations goes on asking its index to report changes for up to half a minute, so its results keep following files. open_window_here is a new public function that only a test calls.",
+  "Cleanup you may want as its own change: two workarounds of the branch that gpui-kit 1.1 no longer needs, each with a comment that describes 0.8.1 (the right-press handling on Back and Forward in with_history_menu, src/finder/toolbar.rs, and MatchScroll's wait for a first frame, src/finder/preview.rs). And one line the merge added that no test pins: the rows_left_behind() guard in items_changed (src/finder/trash.rs); a probe shows what it is for (no placeholders when the window's own folder goes to the Trash).",
+  "Not run anywhere: macOS and Windows. The amended commit type-checks and lints for both, with and without the term feature (xcheck.sh: XCHECK OK at f3477a0). README and manual say Rust 1.95, while main needed 1.100 or later in this container."
+ ],
+ "summary": "Eleven findings settled on the merge commit, now amended as f3477a0014b89f6a20625fd8e8288f7683f7858b (parents 5d53524 and 404db16, tree clean, nothing pushed, no branch made). Ten are confirmed and one is refuted. Six are fixed, four are left as upstream's 0.6.0 has them and go to the owner, and one needed nothing.\n\nFixed:\n- Icon size slider (ours' 4e5b448 lost to gpui-kit 1.1): a press on it is settled by ours' keyboard_stays before the slider sees it. src/finder/bars.rs.\n- Other windows' searches held back after a folder is trashed (the two sides together): the engine marks its own rescan-like counts (Engine::own_since) and every window excuses the rerun; the one-window marker is gone. crates/fffinder-core/src/engine.rs, src/finder/mod.rs, src/finder/trash.rs.\n- The weakened button test: renamed for what it shows, and a new test pins the lost point with keys.\n- Three sentences: the commit message on open_window_here, a test comment on the 600 ms retry, and CHANGELOG line 26 on what waits for Rescan.\n\nLeft, each reproduced on a1a22ef and on main, with ours passing: Return in Settings removes the first search location; Return in the Full Disk Access dialog presses Don't Ask Again, and Return cancels Delete Immediately and Empty Trash; a folder open in the list comes back empty after a quick Undo; the Actions menu opens scrolled. None is about a commit of ours. A tried patch for the first and the third is in /home/user/merge-notes/scratch/settle/for-the-owner/.\n\nRefuted: 'globs work as before' is true against 0.6.0, which the Unreleased section is read against.\n\nCommit message: brought up to date in four places (the Trash paragraph, the windows paragraph, the paragraph on the new libraries with eleven new tests, and a new paragraph on what is left as upstream has it). Before and after are scratch/settle/message.before.txt and message.txt.\n\nChecks on f3477a0: check.sh ends with CHECK OK (fmt, clippy, 882 passed in 16 binaries, the three root-only failures); clippy with --features term is clean; 24 term tests pass; the Nushell checks all say true; the names equal /home/user/merge-notes/tests-expected.txt (885: four added, one renamed; baselines.md has a paragraph); checkmd.py finds 0 problems; xcheck.sh says XCHECK OK for Windows and macOS. The five window tests I touched passed 20 runs and 40 seeds each.\n\nWhat I tried beyond the findings: every dialog's first key on both trees (no further difference in effect); presses on the slider's thumb and track with each button, a drag, during a rename, with a menu open and in split view (equal to ours after the fix); the open-folder cases with and without a look in between; the reviewer's wider pacing probes with watching off and on; the glob probe on main against the merged tree; the probe of trashing the window's own folder (no placeholders, as the message says); a picture of the icon view (the slider looks as before).\n\nNot reached: nothing ran on macOS or Windows; the real app under Xvfb was not run by me; the assistive-technology way of focusing a button can't be driven from a test; the loss of the slider track's pressed tint is from reading GPUI, not from a picture. Probes and their outputs, with how to run them, are in /home/user/merge-notes/scratch/settle/ (HOWTO.txt). /home/user/base-polish, /home/user/base-main, /home/user/polish-tools and the three review worktrees are as they were; /home/user/fast/xcheck was moved to f3477a0 by xcheck.sh."
+}
