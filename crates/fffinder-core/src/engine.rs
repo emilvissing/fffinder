@@ -620,6 +620,9 @@ struct Changes {
     /// Those and each report of a file written to, as far as Recents shows
     /// files where they are.
     recent: AtomicU64,
+    /// The first count as of the last change the engine counted for what it
+    /// was told itself without knowing the files: see [`Engine::own_since`].
+    own: AtomicU64,
     log: Mutex<ChangeLog>,
 }
 
@@ -718,6 +721,15 @@ impl Changes {
         self.count_rescan(&mut log);
     }
 
+    /// Count, as a rescan is counted, what the engine was told has left the
+    /// disk or come back when nothing says which files it was: a folder with
+    /// the files in it, or more files than are kept by path.
+    fn rescan_own(&self) {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        self.count_rescan(&mut log);
+        self.own.store(log.rescanned, Ordering::Relaxed);
+    }
+
     fn count_rescan(&self, log: &mut ChangeLog) {
         // No search is told of a file from before a rescan, so none is kept.
         log.files.clear();
@@ -741,7 +753,7 @@ impl Changes {
     /// is.
     fn note_own(&self, base: &Path, kind: WatchEventKind, files: &[impl AsRef<Path>]) {
         if files.len() > CHANGES_KEPT {
-            return self.rescan();
+            return self.rescan_own();
         }
         if files.is_empty() {
             return;
@@ -1074,6 +1086,18 @@ impl Engine {
         let log = self.changes.log.lock().unwrap_or_else(|e| e.into_inner());
         let alone = !log.written.as_os_str().is_empty() && log.written_since <= seen;
         alone.then(|| log.written.clone())
+    }
+
+    /// Whether a change counted since `seen`, the first count of
+    /// [`Self::changes`] as it was then, is one that [`Self::forget`] or
+    /// [`Self::remember`] counted as any search's business: a folder that
+    /// left an index or came back to one with the files in it, or more files
+    /// than are kept by path. Every search on screen runs again for such a
+    /// change, as for a rescan. It is the app's own doing, though, and no
+    /// sign of files that keep coming and going, so a search that comes out
+    /// as it was needn't be followed less closely for it.
+    pub fn own_since(&self, seen: u64) -> bool {
+        seen < self.changes.own.load(Ordering::Relaxed)
     }
 
     /// Which of the files that came or went may have changed what a search
@@ -2397,7 +2421,7 @@ impl Engine {
             if emptied > 0 {
                 // Which files went with the folders isn't known, and any
                 // search may have listed one of them.
-                self.changes.rescan();
+                self.changes.rescan_own();
             } else if !follows {
                 self.changes
                     .note_own(&base, WatchEventKind::Removed, &files);
@@ -2505,7 +2529,7 @@ impl Engine {
             }
         }
         if folder && !index.follows() {
-            self.changes.rescan();
+            self.changes.rescan_own();
         } else {
             self.changes.note_own(base, WatchEventKind::Created, &files);
         }
@@ -5968,6 +5992,69 @@ mod tests {
         assert_eq!(engine.changes(), (2, 2));
         assert_eq!(engine.remember(&[root.join("file.txt")]), 0);
         assert_eq!(engine.changes(), (3, 3));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_that_left_or_came_back_is_told_apart_from_a_rescan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("fff-engine-own-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (unwatched, watched) = (dir.join("unwatched"), dir.join("watched"));
+        for root in [&unwatched, &watched] {
+            std::fs::create_dir_all(root.join("folder"))?;
+            std::fs::create_dir_all(root.join("many"))?;
+            for file in ["file.txt", "folder/inner.txt"] {
+                std::fs::write(root.join(file), "1")?;
+            }
+        }
+        let many: Vec<PathBuf> = (0..=CHANGES_KEPT)
+            .map(|n| unwatched.join(format!("many/{n}.txt")))
+            .collect();
+        for file in &many {
+            std::fs::write(file, "1")?;
+        }
+        let engine = engine_on(&unwatched, false)?;
+        let count = || engine.changes().0;
+
+        // A file that went is told by its path, to the searches it concerns.
+        let leaving = Leaving::note([unwatched.join("file.txt")]);
+        std::fs::remove_file(unwatched.join("file.txt"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(count(), 1);
+        assert!(!engine.own_since(0));
+
+        // A folder that went concerns them all, as a rescan does.
+        let leaving = Leaving::note([unwatched.join("folder")]);
+        std::fs::remove_dir_all(unwatched.join("folder"))?;
+        assert_eq!(engine.forget(&leaving.gone()), 1);
+        assert_eq!(count(), 2);
+        assert!(engine.own_since(0));
+        assert!(engine.own_since(1));
+        assert!(!engine.own_since(2), "nothing was counted since");
+
+        // So do more files than are kept by path.
+        let leaving = Leaving::note(many.clone());
+        for file in &many {
+            std::fs::remove_file(file)?;
+        }
+        assert_eq!(engine.forget(&leaving.gone()), many.len());
+        assert_eq!(count(), 3);
+        assert!(engine.own_since(2));
+
+        // A rescan that a watcher asks for is no doing of the engine's.
+        let rescan = reported(WatchEventKind::Rescan, "/home/me", None);
+        engine.changes.note(Path::new("/home/me"), &[rescan]);
+        assert_eq!(count(), 4);
+        assert!(!engine.own_since(3));
+
+        // A folder that came back where a watcher takes its files in, and
+        // doesn't report them to the engine.
+        let engine = engine_on(&watched, true)?;
+        assert_eq!(engine.remember(&[watched.join("folder")]), 0);
+        assert_eq!(engine.changes().0, 1);
+        assert!(engine.own_since(0));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

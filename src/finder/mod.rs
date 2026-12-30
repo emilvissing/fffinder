@@ -415,13 +415,10 @@ struct Behind {
     stale: Option<Stale>,
     /// The list is being made again.
     catching_up: bool,
-    /// The engine's count as of the last time it took in what this window
-    /// told it had left the disk. The window dropped those items' rows by
-    /// itself, so news counted before this may be of nothing more.
-    own: u64,
-    /// The next time the list is made again it is for news that may be the
-    /// window's own, or because a better index is ready. Coming out as it
-    /// was then is no miss: neither says that changes pass the list by.
+    /// The next time the list is made again it is for a folder that fffinder
+    /// itself took off the disk or put back, or because a better index is
+    /// ready. Coming out as it was then is no miss: neither says that
+    /// changes pass the list by.
     excused: bool,
     /// How many times in a row the list, made again, came out as it was.
     misses: u32,
@@ -1795,10 +1792,11 @@ impl Finder {
                 news = files.as_ref().is_none_or(|files| !files.is_empty());
                 if news {
                     self.results_behind.fell_behind(files);
-                    // A folder this window took off the disk is counted as
-                    // a change to anything. Its rows went with it, so the
-                    // search will come out as the window has it.
-                    self.results_behind.excused |= seen < self.results_behind.own;
+                    // A folder that a window took off the disk, or put back,
+                    // is counted as a change to anything. The search runs
+                    // again for it in every window, and comes out as it was
+                    // wherever it lists nothing of the folder.
+                    self.results_behind.excused |= self.engine.own_since(seen);
                 }
             }
             self.results_behind.forgive_after_quiet(news);

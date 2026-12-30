@@ -1070,6 +1070,55 @@ fn a_folder_trashed_among_the_results_doesnt_hold_the_search_back(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_folder_trashed_in_one_window_doesnt_hold_anothers_search_back(cx: &mut TestAppContext) {
+    let fx = Fixture::new("search-follows-other-windows-trash");
+    let folders = ["old one", "old two"];
+    for folder in folders {
+        std::fs::create_dir(fx.path(folder)).unwrap();
+        std::fs::write(fx.path(folder).join("plan.txt"), "x").unwrap();
+    }
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    // Another window, with a search that lists nothing of the two folders.
+    let start = Location::Folder(fx.dir.clone());
+    let opening = ui
+        .cx
+        .update(|cx| fffinder::open_window(start, Some("budget".into()), None, cx));
+    let (_, other) = ui
+        .cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("a window");
+    ui.settle();
+    let listed = |ui: &Ui| -> Vec<String> {
+        other.read_with(ui.cx, |f, _| {
+            let rows = f.rows_for_test().iter();
+            rows.map(|r| r.entry.name.clone()).collect()
+        })
+    };
+    assert_eq!(listed(&ui), ["Budget.csv"]);
+
+    // The folders go to the Trash from the first window. The index counts
+    // each as a change that may be any search's business, so the other
+    // window's search runs again, and comes out as it was.
+    for folder in folders {
+        ui.select(folder);
+        ui.press(&cmd("backspace"));
+        assert!(!fx.path(folder).exists());
+        ui.look_for_changes(2);
+    }
+    assert_eq!(listed(&ui), ["Budget.csv"]);
+
+    // Had those two counted against the search, it would be held back for
+    // three looks.
+    std::fs::write(fx.path("budget-two.txt"), "x").unwrap();
+    ui.reindex();
+    ui.report_change(None, Some(&fx.path("budget-two.txt")));
+    ui.look_for_changes(2);
+    assert_eq!(listed(&ui), ["Budget.csv", "budget-two.txt"]);
+}
+
+#[gpui_kit::test]
 fn a_click_on_another_result_that_ends_a_rename_leaves_that_result_selected(
     cx: &mut TestAppContext,
 ) {

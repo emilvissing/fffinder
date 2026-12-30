@@ -345,6 +345,30 @@ fn the_keys_work_on_when_a_history_menu_is_left_behind_by_its_button(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn the_keys_work_on_when_a_button_goes_with_the_keyboard_on_it(cx: &mut TestAppContext) {
+    let fx = Fixture::new("button-left-behind");
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    ui.select("Budget.csv");
+
+    // Tab gives a button the keyboard, and Space presses the one that has
+    // it. Hide Sidebar goes with the sidebar it hides.
+    ui.press("tab");
+    assert_eq!(ui.snapshot("hide-sidebar").focused(), Some(true));
+    ui.press("space");
+    assert!(!ui.read(|f| f.config().show_sidebar));
+    assert!(!ui.exists("hide-sidebar"));
+    assert!(ui.files_focused());
+    ui.press("down");
+    assert_eq!(ui.selected(), ["notes.txt"], "the arrow keys still move");
+    ui.press(&cmd("alt-s"));
+    assert!(
+        ui.read(|f| f.config().show_sidebar),
+        "and the window's keys still reach it"
+    );
+}
+
+#[gpui_kit::test]
 fn sidebar_hide_and_show_buttons(cx: &mut TestAppContext) {
     let fx = Fixture::new("sidebar-toggle");
     let mut ui = Ui::open(cx, &fx.dir);
@@ -1988,7 +2012,7 @@ fn a_button_under_no_results_takes_no_keyboard_away_with_it(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard(
+fn a_button_under_no_results_that_goes_by_itself_leaves_the_keyboard_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let fx = Fixture::new("search-nothing-gone");
@@ -2289,8 +2313,8 @@ fn indexing_stays_while_the_search_is_tried_again(cx: &mut TestAppContext) {
     if ui.names().is_empty() {
         assert_eq!(ui.snapshot("message-title").label(), Some("Indexing…"));
 
-        // Until the index is built the search is tried again every so often.
-        // Refresh tries it now, and that search hasn't answered yet.
+        // Until the index is built the search waits for it. Refresh tries
+        // it now, and that search hasn't answered yet.
         ui.press_without_settling(&cmd("r"));
         assert!(ui.read(|f| f.search_in_flight_for_test()));
         assert!(
@@ -2475,6 +2499,63 @@ fn typing_goes_on_in_the_search_field_after_a_click_on_the_status_bar(cx: &mut T
     ui.click("status-text");
     ui.type_text("las");
     assert_eq!(ui.read(|f| f.query().to_string()), "atlas");
+}
+
+#[gpui_kit::test]
+fn the_icon_size_slider_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let fx = Fixture::new("slider-keyboard");
+    let mut ui = Ui::open_with(
+        cx,
+        &fx.dir,
+        Open {
+            workspace: true,
+            ..Default::default()
+        },
+    );
+    let size = |ui: &Ui| ui.read(|f| f.icon_size_for_test());
+    ui.select("notes.txt");
+    let bar = ui.snapshot("slider-bar-container").bounds();
+    let track = at(
+        f32::from(bar.size.width) * 0.7,
+        f32::from(bar.size.height) / 2.,
+    );
+
+    // The slider is a part of the status bar. A press on its track sets the
+    // size, and the arrow keys go on moving through the files.
+    let before = size(&ui);
+    ui.click_at("slider-bar-container", track);
+    let set = size(&ui);
+    assert!(set > before, "icon size {before} -> {set}");
+    assert!(ui.files_focused(), "after a click on the slider");
+    ui.press("right");
+    assert_eq!(ui.selected(), ["Projects"], "the arrow keys still move");
+    assert_eq!(size(&ui), set, "and leave the icons their size");
+    ui.click_with(gpui_kit::MouseButton::Right, "slider-bar-container");
+    assert!(ui.files_focused(), "after a right-click");
+    ui.click_with(gpui_kit::MouseButton::Middle, "slider-bar-container");
+    assert!(ui.files_focused(), "after a middle-click");
+
+    // The search field goes on taking letters.
+    ui.click("search");
+    ui.type_text("note");
+    ui.click_at("slider-bar-container", track);
+    ui.type_text("s");
+    assert_eq!(ui.read(|f| f.query().to_string()), "notes");
+
+    // In split view the keyboard isn't in the other pane to stay where it
+    // is, so a press on that pane's slider gives it to that pane's files.
+    ui.press(&cmd("\\"));
+    let pane = ui
+        .workspace
+        .clone()
+        .expect("opened with tabs")
+        .read_with(ui.cx, |w, _| w.split_pane().cloned())
+        .expect("split view is on");
+    let first = ui.view.clone();
+    ui.window(|window, cx| first.read(cx).files_focus_handle().focus(window, cx));
+    ui.click_in("split-pane", "slider-bar-container");
+    let in_its_files = ui.window(|window, cx| pane.read(cx).files_focused(window));
+    assert!(in_its_files, "the pane that was clicked has the keyboard");
 }
 
 #[gpui_kit::test]

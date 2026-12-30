@@ -481,7 +481,16 @@ impl Finder {
                                 .with_size(ui(9.))
                                 .text_color(muted),
                         )
-                        .child(Slider::new(&self.icon_slider).w(ui(100.)))
+                        .child(
+                            // The kit's slider would take the keyboard at a
+                            // press, and the arrow keys would then resize the
+                            // icons. A press on it is a press on the status
+                            // bar, so where the keyboard goes is settled
+                            // before the slider sees the press.
+                            div()
+                                .capture_any_mouse_down(cx.listener(Self::keyboard_stays))
+                                .child(Slider::new(&self.icon_slider).w(ui(100.))),
+                        )
                         .child(
                             Icon::new(IconName::Square)
                                 .with_size(ui(13.))

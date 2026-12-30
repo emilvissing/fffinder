@@ -534,9 +534,6 @@ impl Finder {
             } else {
                 self.results.retain(|r| r.entry.path.exists());
                 self.rebuild_rows(cx);
-                // The engine has counted what it forgot, for every search
-                // to catch up with. This one is without it already.
-                self.results_behind.own = self.engine.changes().0;
             }
         }
         self.tell_others(cx);
