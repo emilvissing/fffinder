@@ -29,3 +29,8 @@ test that was added or renamed, and has to be accounted for.
 The engine agent added five tests to the core crate, so the list in tests-expected.txt now has **879 names: 876
 passing and the three that fail as root**. A test added later must be added to that file by whoever adds it, and
 named in their report.
+
+## After the app agent (30 Dec)
+The app agent added two tests to tests/finder.rs, `a_folder_trashed_among_the_results_doesnt_hold_the_search_back` and
+`results_in_a_folder_outside_the_search_locations_follow_its_files`, so the list in tests-expected.txt now has
+**881 names: 878 passing and the three that fail as root**.

@@ -1,6 +1,6 @@
 # Handover: where the work stands
 
-Written on 30 Dec 2026 and last updated at 20:22 UTC, so that the work can be picked up from another machine or another session.
+Written on 30 Dec 2026 and last updated at 21:40 UTC, so that the work can be picked up from another machine or another session.
 It is updated as the merge goes on; the time above says how old it is.
 
 ## The fork (emilvissing/fffinder)
@@ -24,8 +24,8 @@ fff-search 0.12.1, GPUI Kit 1.1 with renamed crates, a shortened README and two 
 | --- | --- |
 | Manifests, `Cargo.lock`, `crates/fffinder-core` | Done. 215 tests in the crate, 214 pass and one fails only as root. Report: `reports/engine.md`. |
 | `CHANGELOG.md`, `README.md`, `docs/` | Done. Report: `reports/docs.md`. |
-| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | All conflicts resolved and the whole workspace compiles. The merge commit exists in the cloud container (not pushed, not yet verified); the whole suite is being run on it and failures are being worked through. |
-| Review of the merge by two independent readers, fixes | Not started. |
+| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | Done. The merge commit exists in the cloud container (`a1a22ef`, not pushed). On it: formatting and clippy clean, 878 tests pass and three fail only as root, the `term` feature's checks pass, the Nushell scripts check, and it type-checks for Windows and macOS. Report: `reports/app.md`. |
+| Review of the merge by three independent readers, then fixes | Started at 21:35 UTC. |
 | Final checks (the whole suite, the `term` feature, Nushell scripts, Windows and macOS compile check), push | Not started. |
 
 Until the merge is pushed, it is only in the cloud container. `wip/merge-in-progress.patch` is a snapshot of it
@@ -35,7 +35,8 @@ against `search-ui-polish` (`5d53524`); its date is this file's commit. To put i
     git merge -s ours --no-commit main       # records main as the second parent and changes nothing
     git apply --index merge-0.6.0/wip/merge-in-progress.patch
 
-The snapshot has no conflict markers any more; tests may still fail on it.
+The snapshot is the merge commit as it stood before review; `wip/merge-commit-message.txt` is its message. After
+the three commands, `git commit -F merge-0.6.0/wip/merge-commit-message.txt` makes the same merge commit.
 Once the merge is on `search-ui-polish`, the patch is removed and none of this is needed.
 
 Read before working on it: `BRIEF.md` (the rules every agent followed, and the places where the two sides meet),
@@ -52,6 +53,10 @@ Things found on the way that the owner should know:
 - **In the merged engine, `forget` and `remember` count as changes**, so that searches and Recents in other windows
   follow Move to Trash, Delete, Put Back and Undo. That goes a step beyond either parent; the engine report says why.
 - **Upstream's `main` passes** the suite (445 tests) and the Windows and macOS compile check here, with Rust 1.101.
+- **GPUI Kit 1.1 changes two things a user sees**, on upstream's 0.6.0 as well: a menu of more than twenty
+  entries scrolls, at half the window's height at most, and the item menu (22 entries) is one, so Move to Trash and
+  its neighbours are scrolled to; and a right click on a button no longer moves the keyboard to it. The app report
+  names the one line that would show the item menu whole again, if the owner wants that on the branch.
 
 ## To build and test on another machine
 

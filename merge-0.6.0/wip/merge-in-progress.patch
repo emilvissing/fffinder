@@ -10494,7 +10494,7 @@ index 0000000..3240afb
 +    }
 +}
 diff --git a/docs/manual.md b/docs/manual.md
-index d25ffdf..53538d9 100644
+index d25ffdf..99e153d 100644
 --- a/docs/manual.md
 +++ b/docs/manual.md
 @@ -83,7 +83,7 @@ fffinder [PATH] [OPTIONS]
@@ -10515,6 +10515,24 @@ index d25ffdf..53538d9 100644
  
  Open folders refresh on their own. Every two seconds fffinder checks each folder on screen: the one the window shows, folders opened in place in the list, and the column view's panes. It quietly reads again any that gained, lost, or renamed an item. The check happens off the window's thread, so a slow network volume can't freeze it. A file whose contents change in place keeps its old size and date, and with them its old [preview](#previews-and-quick-look), until something in its folder changes or you refresh. Search results and Recents keep up through the index instead, which watches the search locations. When it sees a file added, removed, or renamed, a search by name that lists the file, or could list it, runs again a few seconds later, once files have stopped coming, and shows its results if the file made a difference to them. If it made none, the list stays as it is, and a file in it that was saved since shows with its new size and date, though a save alone doesn't make the search run again. While files keep coming, it runs again every half minute or so. Nothing says that it's running, and what's selected stays selected. Files that come and go without changing the results make it run again less and less often, down to once in about four minutes, so a busy disk doesn't keep a search going. After a minute without such files, it keeps up closely again. Recents is read again the same way: a few seconds after the files it would show have stopped being added, removed, renamed, or written to, and every half minute or so while they haven't. A single file that is written to on and on, as a download is, isn't waited for: it goes first, and stays there however often it's written to, with the size and date it showed until Recents is read again. Changes that keep leaving Recents as it was make it read less often too, until they have stopped for a while. A search by contents can take seconds, so it waits for Refresh (Cmd+R), and so does a new near miss with a typo.
  
+@@ -334,7 +334,7 @@ Each group has a header with its name and how many items it holds. Click the hea
+ 
+ Type in the search field (Cmd+F) to search. Searches start 50 ms after you stop typing. Return searches right away and moves into the results, selecting the first one. Down Arrow in the search field also moves into the results. If the results aren't in yet, both keys wait for them and then move in. Typing on, or moving the caret, calls that off, and when nothing is found the keyboard stays in the search field. Return doesn't run a search again when its results are already in; Refresh (Cmd+R) does. Escape empties the search field, which ends the search, and the keyboard stays there for other words. Escape in an empty search field gives the keyboard to the files. Once the keyboard is in the results, Cmd+Return shows the selected one in its folder (see [Opening files](#opening-files)).
+ 
+-From the first letter, the file area shows placeholders in place of the items it was showing, until the results are in. It does the same when you switch between Name and Contents. After that, the results stay while a search runs again, as when you type on, and so does No Results. A contents search can take seconds, so while one runs again No Results reads Searching… instead. Results for other words start at the top with nothing selected, and so do the results after you switch between This Computer and the folder, between Name and Contents, or to another kind. A search that runs again as it is, as with Refresh, while the index is being built, or when [files it lists come and go](#the-window), keeps what's selected and stays scrolled where it was. When you end a search, with Escape or by emptying the search field, the window is back where it was before the search: the same items are selected, and the view is scrolled to the same place. If you chose another view during the search, it also scrolls to the selected item.
++From the first letter, the file area shows placeholders in place of the items it was showing, until the results are in. It does the same when you switch between Name and Contents. After that, the results stay while a search runs again, as when you type on, and so does No Results. A contents search can take seconds, so while one runs again No Results reads Searching… instead. Results for other words start at the top with nothing selected, and so do the results after you switch between This Computer and the folder, between Name and Contents, or to another kind. A search that runs again as it is, as with Refresh, when a search location finishes indexing, or when [files it lists come and go](#the-window), keeps what's selected and stays scrolled where it was. When you end a search, with Escape or by emptying the search field, the window is back where it was before the search: the same items are selected, and the view is scrolled to the same place. If you chose another view during the search, it also scrolls to the selected item.
+ 
+ Going somewhere else ends a search, and Back returns to it. That goes for opening a folder from the results, Show in Enclosing Folder, a click in the sidebar or the path bar, Go to Folder, and Enclosing Folder (Cmd+Up). The search comes back as you left it: the same words, in This Computer or the folder, by Name or Contents. Both choices stay as that search had them for what you search next, so **Search Only in "Folder name"** is on after a search in the folder comes back, and off after one in This Computer. It runs again, so the results are the ones there are now, from the top. If you came back from a folder that is one of the results, it is selected, and the view scrolls to it. Back during a search ends it and stays in the folder it was made in, and Forward brings it back. So from a folder opened from the results, Back leads to the results, then to the folder you searched from, then to the place before that, and Forward leads through the same three again. A search that comes back uses the kind and the Nushell filter chosen now, and its results are in relevance order. A [Smart Folder](#filters-and-smart-folders)'s search is the exception: it comes back with its own kind and filter, and nothing it searches with stays on after it. A search ended with Escape or by emptying the search field isn't one that Back or Forward returns to.
+ 
+@@ -360,7 +360,7 @@ While a search is active, the scope bar shows the controls below. A click on Thi
+ | `budget report` | Fuzzy words. Every word must match. Typos are allowed unless **Allow typos** is off. |
+ | `"tax exemption"` | Quoted words. The name must have them as written, letters in a row. |
+ | `*.pdf *.md` | Extensions. Several are ORed. |
+-| `src/**/*.rs` | A glob against the path inside the search location. |
++| `src/**/*.rs` | A glob against the path inside the search location. `*` and `?` stop at a `/`, and a glob without a `/`, such as `*notes*`, is matched against the names of files alone, in any folder. |
+ | `/notes/ todo` | Only paths inside a folder named `notes`. |
+ | `main src/` | A folder filter written at the end. |
+ | `git:modified` | Git status: `modified`, `untracked`, `staged`, `clean`. |
 @@ -387,7 +387,7 @@ Search results always show where each item is. Searches can't filter by size or
  
  ### When the index is ready
@@ -10759,10 +10777,45 @@ index e3aa9e8..02a53bc 100644
              .current_folder()
              .map(Path::to_path_buf)
 diff --git a/src/finder/mod.rs b/src/finder/mod.rs
-index c09315c..deeed14 100644
+index c09315c..50a0572 100644
 --- a/src/finder/mod.rs
 +++ b/src/finder/mod.rs
-@@ -617,6 +617,8 @@ pub struct Finder {
+@@ -415,6 +415,14 @@ struct Behind {
+     stale: Option<Stale>,
+     /// The list is being made again.
+     catching_up: bool,
++    /// The engine's count as of the last time it took in what this window
++    /// told it had left the disk. The window dropped those items' rows by
++    /// itself, so news counted before this may be of nothing more.
++    own: u64,
++    /// The next time the list is made again it is for news that may be the
++    /// window's own, or because a better index is ready. Coming out as it
++    /// was then is no miss: neither says that changes pass the list by.
++    excused: bool,
+     /// How many times in a row the list, made again, came out as it was.
+     misses: u32,
+     /// The looks to let pass before it is made again.
+@@ -476,11 +484,17 @@ impl Behind {
+     /// that keep leaving it as it was are followed less and less closely: it
+     /// isn't made again for 1, 3, 7 and up to 127 looks, a little over four
+     /// minutes, so that files coming and going elsewhere don't keep a search
+-    /// running.
++    /// running. A list that was `excused` beforehand is held back no more
++    /// than it was.
+     fn caught_up(&mut self, fresh: bool) {
+         self.catching_up = false;
+         self.looks_behind = 0;
+-        self.misses = if fresh { 0 } else { self.misses + 1 };
++        let excused = std::mem::take(&mut self.excused);
++        self.misses = match (fresh, excused) {
++            (true, _) => 0,
++            (false, true) => self.misses,
++            (false, false) => self.misses + 1,
++        };
+         self.wait = (1 << self.misses.min(7)) - 1;
+     }
+ 
+@@ -617,6 +631,8 @@ pub struct Finder {
      quick_look_focus: FocusHandle,
      /// Quick Look's own window, while it's open (outside `--term` mode).
      quick_look_window: Option<AnyWindowHandle>,
@@ -10771,7 +10824,7 @@ index c09315c..deeed14 100644
      /// Type-to-select: the letters typed so far and when the last arrived.
      type_select: String,
      type_select_at: Option<std::time::Instant>,
-@@ -896,6 +898,7 @@ impl Finder {
+@@ -896,6 +912,7 @@ impl Finder {
              explore: None,
              quick_look_focus: cx.focus_handle(),
              quick_look_window: None,
@@ -10779,7 +10832,7 @@ index c09315c..deeed14 100644
              item_menu_at: None,
              message_button_clicked: false,
              presses: views::Presses::default(),
-@@ -1675,17 +1678,8 @@ impl Finder {
+@@ -1675,17 +1692,8 @@ impl Finder {
                  // nothing selected.
                  let kept = |path: &&Path| others.contains(*path);
                  let another = !others.is_empty() && this.selected_among_rows().iter().any(kept);
@@ -10799,7 +10852,7 @@ index c09315c..deeed14 100644
                  }
                  // For what stays selected too: its file may have come back
                  // another size or date, and its preview is read again then.
-@@ -1696,6 +1690,24 @@ impl Finder {
+@@ -1696,6 +1704,24 @@ impl Finder {
          });
      }
  
@@ -10824,7 +10877,18 @@ index c09315c..deeed14 100644
      /// Reload quietly what changed on disk: the folder the window shows,
      /// folders open in place in the list, and the column view's panes.
      /// Their change times are read off the UI thread, so a stalled network
-@@ -2338,6 +2350,7 @@ impl Finder {
+@@ -1769,6 +1795,10 @@ impl Finder {
+                 news = files.as_ref().is_none_or(|files| !files.is_empty());
+                 if news {
+                     self.results_behind.fell_behind(files);
++                    // A folder this window took off the disk is counted as
++                    // a change to anything. Its rows went with it, so the
++                    // search will come out as the window has it.
++                    self.results_behind.excused |= seen < self.results_behind.own;
+                 }
+             }
+             self.results_behind.forgive_after_quiet(news);
+@@ -2338,6 +2368,7 @@ impl Finder {
              false => self.results_behind = Behind::as_of(self.engine.changes().0),
          }
          let scope = self.searched_folder();
@@ -10832,32 +10896,40 @@ index c09315c..deeed14 100644
          let query = self.query.clone();
          let contents = self.search_contents;
          // A filter applies after the search, so fetch more for it to work on.
-@@ -2376,9 +2389,12 @@ impl Finder {
+@@ -2376,15 +2407,19 @@ impl Finder {
                  })
                  .ok();
              }
 -            let (rows, hits, stats) = cx
-+            let (rows, hits, stats, pending) = cx
++            let (rows, hits, stats, pending, followed) = cx
                  .background_spawn(async move {
 -                    if contents {
 +                    // Counted before the search, so an index that opens while
 +                    // it runs isn't missed.
 +                    let pending = engine.pending(scope.as_deref());
++                    let mut followed = true;
 +                    let (rows, hits, stats) = if contents {
                          content_search(&engine, &query, scope, request.limit, &abort)
                      } else {
                          let response = engine.search(&request);
-@@ -2402,7 +2418,8 @@ impl Finder {
+                         // The results stay current only while the indexes
+                         // say when they change.
+-                        engine.follow_changes();
++                        followed = engine.follow_changes();
+                         let rows = response
+                             .hits
+                             .into_iter()
+@@ -2402,7 +2437,8 @@ impl Finder {
                              stopped: false,
                          };
                          (rows, HashMap::new(), stats)
 -                    }
 +                    };
-+                    (rows, hits, stats, pending)
++                    (rows, hits, stats, pending, followed)
                  })
                  .await;
              let retry = this
-@@ -2464,18 +2481,14 @@ impl Finder {
+@@ -2464,27 +2500,32 @@ impl Finder {
                  })
                  .unwrap_or(false);
              if retry {
@@ -10881,6 +10953,91 @@ index c09315c..deeed14 100644
                      }
                  })
                  .await;
+                 this.update(cx, |this, cx| {
+                     if this.search_gen == generation {
++                        // A quiet search stays quiet. This time it's made
++                        // for the index that is ready, not for news of files.
++                        this.results_behind.excused = quiet;
+                         this.start_search(false, quiet.then_some(Stale::Everything), cx);
+                     }
+                 })
+                 .ok();
++            } else if !followed {
++                // The answer came as soon as its index was built, which is
++                // before the index can say when a file comes or goes. A
++                // folder outside the search locations has only its searches
++                // to ask it to.
++                follow_once_watched(engine_for_retry, cx).await;
+             }
+         });
+     }
+@@ -2615,24 +2656,8 @@ impl Finder {
+                 }
+             }
+             // fff-search starts watching an index's folders when the index
+-            // is finished, which is about now and takes it a moment. From
+-            // then on the index can say when a file comes or goes, which is
+-            // what keeps results and Recents current, so it's asked to until
+-            // it does. An index that never comes to watch is given up on.
+-            for _ in 0..FOLLOW_TRIES {
+-                let followed = cx
+-                    .background_spawn({
+-                        let engine = engine.clone();
+-                        async move { engine.follow_changes() }
+-                    })
+-                    .await;
+-                if followed {
+-                    break;
+-                }
+-                cx.background_executor()
+-                    .timer(Duration::from_millis(400))
+-                    .await;
+-            }
++            // is finished, which is about now and takes it a moment.
++            follow_once_watched(engine, cx).await;
+         });
+     }
+ 
+@@ -4424,6 +4449,28 @@ const LEFT_BEHIND_STAY: Duration = Duration::from_millis(150);
+ /// are finished, 400 ms apart: for half a minute.
+ const FOLLOW_TRIES: usize = 75;
+ 
++/// Have the indexes report their changes once fff-search watches their
++/// folders, which it starts a moment after an index is finished. From then
++/// on an index can say when a file comes or goes, which is what keeps
++/// results and Recents current, so it's asked to until it does. An index
++/// that never comes to watch is given up on.
++async fn follow_once_watched(engine: Arc<Engine>, cx: &AsyncApp) {
++    for _ in 0..FOLLOW_TRIES {
++        let followed = cx
++            .background_spawn({
++                let engine = engine.clone();
++                async move { engine.follow_changes() }
++            })
++            .await;
++        if followed {
++            break;
++        }
++        cx.background_executor()
++            .timer(Duration::from_millis(400))
++            .await;
++    }
++}
++
+ /// Read Recents from the index once it's ready, and have the index report
+ /// its changes from here on, which is how Recents hears of the next ones.
+ fn read_recents(engine: &Engine) -> Vec<FileEntry> {
+@@ -5007,8 +5054,8 @@ impl Finder {
+         // The other two do what a click in the scope bar does, and like it
+         // they leave the keyboard where it is, so the search field goes on
+         // taking letters. The files get it where the scope bar gives it to
+-        // them, and when it is on the button itself, where a right click
+-        // puts it: the button goes once the search finds something.
++        // them, and when it is on the button itself: the button goes once
++        // the search finds something.
+         if self.files_focus.contains_focused(window, cx)
+             || self.focus.is_focused(window)
+             || !self.focus.contains_focused(window, cx)
 diff --git a/src/finder/quick_look.rs b/src/finder/quick_look.rs
 index c9aa8b8..87f2d2e 100644
 --- a/src/finder/quick_look.rs
@@ -10996,7 +11153,7 @@ index 90ec547..51f2275 100644
  
      /// Cmd+T. Without tabs (a picker), a new window instead.
 diff --git a/src/finder/trash.rs b/src/finder/trash.rs
-index 767c369..02518a0 100644
+index 767c369..51e8dca 100644
 --- a/src/finder/trash.rs
 +++ b/src/finder/trash.rs
 @@ -7,10 +7,10 @@ use super::views::DraggedFiles;
@@ -11237,7 +11394,7 @@ index 767c369..02518a0 100644
                          let verb = match step {
                              Step::Undo => "undo",
                              Step::Redo => "redo",
-@@ -392,6 +458,82 @@ impl Finder {
+@@ -392,6 +458,90 @@ impl Finder {
          }
      }
  
@@ -11249,8 +11406,12 @@ index 767c369..02518a0 100644
 +    /// left go at once, since forgetting a folder reads every indexed file.
 +    fn items_changed(&mut self, update: IndexUpdate, select: Vec<PathBuf>, cx: &mut Context<Self>) {
 +        // The Trash lists what's in it, and where each item came from, from
-+        // the disk.
-+        if update.gone.is_empty() || matches!(self.location(), Location::Trash) {
++        // the disk. Rows the window left behind are another place's, and
++        // stay until the place it went to has been read.
++        if update.gone.is_empty()
++            || matches!(self.location(), Location::Trash)
++            || self.rows_left_behind()
++        {
 +            self.files_changed(select, cx);
 +        } else {
 +            self.drop_rows(&update.gone, &select, cx);
@@ -11288,9 +11449,10 @@ index 767c369..02518a0 100644
 +        }
 +        self.rebuild_rows(cx);
 +        self.select_paths(select, cx);
++        self.selection_changed(cx);
 +        self.tree_saw_listing(cx);
 +        self.load_free_space(cx);
-+        self.reload_columns(cx);
++        self.reload_columns_selecting(select, cx);
 +        self.check_tree_for_changes(cx);
 +        self.tell_others(cx);
 +    }
@@ -11312,6 +11474,9 @@ index 767c369..02518a0 100644
 +            } else {
 +                self.results.retain(|r| r.entry.path.exists());
 +                self.rebuild_rows(cx);
++                // The engine has counted what it forgot, for every search
++                // to catch up with. This one is without it already.
++                self.results_behind.own = self.engine.changes().0;
 +            }
 +        }
 +        self.tell_others(cx);
@@ -11320,7 +11485,7 @@ index 767c369..02518a0 100644
      /// The bar over the Trash, with its Empty button.
      pub(super) fn render_trash_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
          let theme = cx.theme();
-@@ -433,7 +575,7 @@ pub(super) fn trash_drop_target<E: InteractiveElement>(el: E, cx: &mut Context<F
+@@ -433,7 +583,7 @@ pub(super) fn trash_drop_target<E: InteractiveElement>(el: E, cx: &mut Context<F
  /// going goes with it.
  fn item_after(list: &[&Path], gone: &[PathBuf]) -> Option<PathBuf> {
      let gone: HashSet<&Path> = gone.iter().map(PathBuf::as_path).collect();
@@ -11329,7 +11494,7 @@ index 767c369..02518a0 100644
      let last = list.iter().rposition(is_gone)?;
      list[last + 1..]
          .iter()
-@@ -442,6 +584,30 @@ fn item_after(list: &[&Path], gone: &[PathBuf]) -> Option<PathBuf> {
+@@ -442,6 +592,30 @@ fn item_after(list: &[&Path], gone: &[PathBuf]) -> Option<PathBuf> {
          .map(|item| item.to_path_buf())
  }
  
@@ -11360,7 +11525,7 @@ index 767c369..02518a0 100644
  /// The folder an item in the Trash came from, as the list shows it.
  pub(super) fn original_folder(item: &Trashed) -> String {
      item.original
-@@ -462,9 +628,66 @@ pub(super) fn can_put_back(trashed: &[Trashed], entries: &[FileEntry]) -> bool {
+@@ -462,9 +636,66 @@ pub(super) fn can_put_back(trashed: &[Trashed], entries: &[FileEntry]) -> bool {
  
  #[cfg(test)]
  mod tests {
@@ -11844,7 +12009,7 @@ index 19d7f2f..04b77c2 100644
      }
  
 diff --git a/tests/common/mod.rs b/tests/common/mod.rs
-index 96c65d3..03679ea 100644
+index 96c65d3..098194e 100644
 --- a/tests/common/mod.rs
 +++ b/tests/common/mod.rs
 @@ -201,31 +201,29 @@ impl<'a> Ui<'a> {
@@ -11897,8 +12062,53 @@ index 96c65d3..03679ea 100644
              (handle, view, None)
          };
          let root = dir.to_path_buf();
+@@ -887,13 +885,40 @@ impl<'a> Ui<'a> {
+         items.into_iter().map(|(_, label)| label).collect()
+     }
+ 
+-    /// Click the open menu's item labelled `label`.
+-    pub fn click_menu_item(&mut self, label: &str) {
+-        let item = self
+-            .snapshots()
++    /// The open menu's item labelled `label`, if it has one.
++    fn menu_item(&mut self, label: &str) -> Option<ElementSnapshot> {
++        self.snapshots()
+             .into_iter()
+             .find(|s| s.role() == Some(gpui_kit::Role::MenuItem) && s.label() == Some(label))
++    }
++
++    /// Click the open menu's item labelled `label`. A menu with many items
++    /// scrolls, and an item past its edge is scrolled to first, as with the
++    /// mouse wheel.
++    pub fn click_menu_item(&mut self, label: &str) {
++        let mut item = self
++            .menu_item(label)
+             .unwrap_or_else(|| panic!("no menu item {label:?}; menu has {:?}", self.menu_labels()));
++        if !item.visible() {
++            // The menu the item is in: the innermost one, when it's a submenu.
++            let menu = self
++                .snapshots()
++                .into_iter()
++                .filter(|s| s.role() == Some(gpui_kit::Role::Menu))
++                .filter(|s| item.path().starts_with(s.path()))
++                .max_by_key(|s| s.path().len())
++                .unwrap_or_else(|| panic!("menu item {label:?} is in no menu"));
++            let (shown, at) = (menu.bounds(), item.bounds());
++            let room = px(8.);
++            let by = match at.bottom() > shown.bottom() {
++                true => shown.bottom() - at.bottom() - room,
++                false => shown.top() - at.top() + room,
++            };
++            self.scroll_point(shown.center(), point(px(0.), by));
++            item = self
++                .menu_item(label)
++                .unwrap_or_else(|| panic!("the menu closed before {label:?} was scrolled to"));
++        }
+         assert!(item.visible(), "menu item {label:?} is not visible");
+         let center = item.bounds().center();
+         self.step(format!("click menu item {label:?}"), |window, cx| {
 diff --git a/tests/controls.rs b/tests/controls.rs
-index ba1a3ea..7aca1fb 100644
+index ba1a3ea..d207b91 100644
 --- a/tests/controls.rs
 +++ b/tests/controls.rs
 @@ -14,7 +14,7 @@ use fffinder_core::{Appearance, GroupKey, KindFilter, SmartFolder, SortKey, View
@@ -11918,7 +12128,55 @@ index ba1a3ea..7aca1fb 100644
              "Name",
              "Date Modified",
              "Date Created",
-@@ -3256,6 +3255,8 @@ fn settings_text_sizes(cx: &mut TestAppContext) {
+@@ -1962,15 +1961,18 @@ fn a_button_under_no_results_takes_no_keyboard_away_with_it(cx: &mut TestAppCont
+         assert!(!on_the_button(&mut ui));
+     }
+ 
+-    // A right click gives a button the keyboard all the same. This one is
++    // Nor does a right click give the button the keyboard. This one is
+     // gone once the search finds something, and the keyboard would be
+-    // nowhere.
++    // nowhere. It stays where it is, here in the search field, where Down
++    // Arrow moves into the results.
++    ui.click("search");
+     ui.right_click("empty-widen-scope");
+-    assert!(on_the_button(&mut ui));
++    assert!(!on_the_button(&mut ui));
+     ui.click("empty-widen-scope");
+     assert_eq!(ui.names(), ["Budget.csv"]);
+-    assert!(ui.files_focused());
++    assert_eq!(ui.snapshot("search").focused(), Some(true));
+     ui.press("down");
++    assert!(ui.files_focused());
+     assert_eq!(ui.selected(), ["Budget.csv"]);
+ 
+     // With the browser itself focused, the keyboard is with no part of it.
+@@ -1997,16 +1999,19 @@ fn a_button_under_no_results_that_goes_by_itself_leaves_the_files_the_keyboard(
+     ui.type_text("budget");
+     assert!(ui.names().is_empty());
+ 
+-    // A right click gives the button the keyboard. The toolbar's button
+-    // then widens the search without it, and leaves the keyboard where it
+-    // is, as buttons do: on a button that goes once something is found.
++    // A right click leaves the keyboard where it is, as a click on a button
++    // does: in the search field, and not on a button that goes once
++    // something is found. The toolbar's button then widens the search
++    // without it, and the keyboard is still in the search field, where Down
++    // Arrow moves into the results.
+     ui.right_click("empty-widen-scope");
+-    assert_eq!(ui.snapshot("empty-widen-scope").focused(), Some(true));
++    assert_eq!(ui.snapshot("empty-widen-scope").focused(), Some(false));
+     ui.click("search-scope");
+     assert_eq!(ui.names(), ["Budget.csv"]);
+     assert!(!ui.exists("empty-widen-scope"));
+-    assert!(ui.files_focused());
++    assert_eq!(ui.snapshot("search").focused(), Some(true));
+     ui.press("down");
++    assert!(ui.files_focused());
+     assert_eq!(ui.selected(), ["Budget.csv"]);
+ }
+ 
+@@ -3256,6 +3261,8 @@ fn settings_text_sizes(cx: &mut TestAppContext) {
  
      // Nushell text size has its own row; both reset from their labels.
      ui.press(&cmd(","));
@@ -11927,7 +12185,7 @@ index ba1a3ea..7aca1fb 100644
      ui.click("nu-text-bigger");
      assert_eq!(ui.read(|f| f.config().nu_font_size), 13.);
      assert_eq!(ui.snapshot("nu-text-reset").label(), Some("13 pt"));
-@@ -3289,6 +3290,8 @@ fn settings_search_engine(cx: &mut TestAppContext) {
+@@ -3289,6 +3296,8 @@ fn settings_search_engine(cx: &mut TestAppContext) {
      );
      ui.click("git-recency");
      assert!(!search(&ui).git_recency);
@@ -12157,10 +12415,117 @@ index 7f03767..584a55d 100644
  fn get_info_shows_details_and_changes_permissions(cx: &mut TestAppContext) {
      let fx = Fixture::new("info");
 diff --git a/tests/finder.rs b/tests/finder.rs
-index c431030..d8f2f54 100644
+index c431030..cd1519c 100644
 --- a/tests/finder.rs
 +++ b/tests/finder.rs
-@@ -2400,12 +2400,14 @@ fn a_window_opened_with_here_shows_nothing_from_outside_its_folder(cx: &mut Test
+@@ -1036,6 +1036,39 @@ fn a_result_renamed_here_isnt_searched_for_again(cx: &mut TestAppContext) {
+     assert!(lists(&ui, "Atlas Plans.txt"));
+ }
+ 
++#[gpui_kit::test]
++fn a_folder_trashed_among_the_results_doesnt_hold_the_search_back(cx: &mut TestAppContext) {
++    let fx = Fixture::new("search-follows-own-trash");
++    let folders = ["atlas old", "atlas older"];
++    for folder in folders {
++        std::fs::create_dir(fx.path(folder)).unwrap();
++        std::fs::write(fx.path(folder).join("plan.txt"), "x").unwrap();
++    }
++    let mut ui = Ui::open(cx, &fx.dir);
++    ui.click("view-list");
++    ui.press(&cmd("f"));
++    ui.type_text("atlas");
++
++    // Two folders among the results go to the Trash from this window, which
++    // drops their rows at once. The index is told, and counts each folder
++    // as a change that may be any search's business. So the search runs
++    // again, and finds what the window already shows.
++    for folder in folders {
++        ui.click(item_id("row", &fx.path(folder)));
++        ui.press(&cmd("backspace"));
++        assert!(!lists(&ui, folder), "{:?}", ui.names());
++        ui.look_for_changes(2);
++    }
++
++    // Had those two counted as the search coming out as it was, it would
++    // be held back for three looks.
++    std::fs::write(fx.path("atlas-two.txt"), "x").unwrap();
++    ui.reindex();
++    ui.report_change(None, Some(&fx.path("atlas-two.txt")));
++    ui.look_for_changes(2);
++    assert!(lists(&ui, "atlas-two.txt"), "{:?}", ui.names());
++}
++
+ #[gpui_kit::test]
+ fn a_click_on_another_result_that_ends_a_rename_leaves_that_result_selected(
+     cx: &mut TestAppContext,
+@@ -1466,6 +1499,66 @@ fn results_follow_what_a_watched_index_reports(cx: &mut TestAppContext) {
+     assert!(listed, "{:?}", ui.names());
+ }
+ 
++#[gpui_kit::test]
++fn results_in_a_folder_outside_the_search_locations_follow_its_files(cx: &mut TestAppContext) {
++    let fx = Fixture::new("search-follows-outside");
++    // A folder outside the search locations gets an index of its own the
++    // first time it's searched, and only its searches ask that index to
++    // report. This one holds enough that fff-search is still reading its
++    // files, and not yet watching it, when the search answers.
++    let outside = Fixture::new("search-follows-outside-folder");
++    for i in 0..3000 {
++        std::fs::write(outside.path(&format!("Projects/file {i}.txt")), "x").unwrap();
++    }
++    let options = Open {
++        watch: true,
++        ..Default::default()
++    };
++    let mut ui = Ui::open_with(cx, &fx.dir, options);
++    let engine = ui.engine();
++    let pause = || std::thread::sleep(std::time::Duration::from_millis(50));
++    ui.go_to(&outside.dir);
++    ui.update(|f, _, cx| f.set_scope(SearchScope::Folder, cx));
++    ui.press(&cmd("f"));
++    ui.type_text("atlas");
++
++    // The search runs again as soon as the index is built.
++    assert!(engine.prepare(
++        Some(outside.dir.as_path()),
++        std::time::Duration::from_secs(20)
++    ));
++    ui.settle();
++    assert!(lists(&ui, "Project Atlas.txt"), "{:?}", ui.names());
++
++    // The index starts watching a moment later, in its own time, and the
++    // search goes on asking it to report until it does: every 400 ms for
++    // half a minute, so the clock goes no faster than lets it keep asking
++    // through all of the ten seconds this waits. A file made after that is
++    // counted.
++    let counted_before = engine.changes().0;
++    let counted = (0..200).any(|n| {
++        std::fs::write(outside.path(&format!("made {n}.txt")), "x").unwrap();
++        pause();
++        ui.cx
++            .executor()
++            .advance_clock(std::time::Duration::from_millis(100));
++        ui.cx.run_until_parked();
++        engine.changes().0 > counted_before
++    });
++    assert!(
++        counted,
++        "the search didn't have the folder's index report its changes"
++    );
++
++    std::fs::write(outside.path("atlas-two.txt"), "x").unwrap();
++    let listed = (0..200).any(|_| {
++        pause();
++        ui.look_for_changes(1);
++        lists(&ui, "atlas-two.txt")
++    });
++    assert!(listed, "{:?}", ui.names());
++}
++
+ #[gpui_kit::test]
+ fn a_contents_search_is_left_to_refresh(cx: &mut TestAppContext) {
+     let fx = Fixture::new("search-follows-contents");
+@@ -2400,18 +2493,26 @@ fn a_window_opened_with_here_shows_nothing_from_outside_its_folder(cx: &mut Test
      // only in its folder before that first search has answered.
      let open = |ui: &mut Ui, words: &str| -> Vec<String> {
          let start = Location::Folder(ui.dir.join("Projects"));
@@ -12178,9 +12543,26 @@ index c431030..d8f2f54 100644
 +            .foreground_executor()
 +            .block_test(opening)
 +            .expect("a window");
++        let listed = |ui: &Ui| -> Vec<String> {
++            finder.read_with(ui.cx, |f, _| {
++                assert_eq!(f.search_scope(), SearchScope::Folder);
++                let rows = f.rows_for_test().iter();
++                rows.map(|r| r.entry.name.clone()).collect()
++            })
++        };
++        // The window is narrowed by the time it's there.
++        let at_once = listed(ui);
++        assert!(!at_once.contains(&"Budget.csv".to_string()), "{at_once:?}");
          ui.settle();
-         finder.read_with(ui.cx, |f, _| {
-             assert_eq!(f.search_scope(), SearchScope::Folder);
+-        finder.read_with(ui.cx, |f, _| {
+-            assert_eq!(f.search_scope(), SearchScope::Folder);
+-            let rows = f.rows_for_test().iter();
+-            rows.map(|r| r.entry.name.clone()).collect()
+-        })
++        listed(ui)
+     };
+ 
+     let found = open(&mut ui, "atlas");
 diff --git a/tests/settings_file.rs b/tests/settings_file.rs
 index 0aed38e..415d0c1 100644
 --- a/tests/settings_file.rs
