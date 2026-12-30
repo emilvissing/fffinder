@@ -1,0 +1,64 @@
+# upstream's commits since the merge base f5e8c16 (oldest first)
+9b3b536 2026-11-19 take trashed and deleted items out of the list and the index at once
+1db94a1 2026-11-19 keep the index in step with Put Back, Undo, links, and watchers
+5219978 2026-11-19 release 0.5.2
+3f8f30b 2026-11-19 address review: keep comments over their own sections and the Access docs in step
+25f08e1 2026-11-19 add the Full Disk Access fix from #11 to the 0.5.2 changelog
+21f3322 2026-12-24 update fff-search to 0.12.1
+3fcaae6 2026-12-24 save indexes on disk and restore them at launch
+fa05821 2026-12-24 update compatible dependencies
+06fce3f 2026-12-24 update gpui-kit to 1.1 and the other breaking dependencies
+4851ffa 2026-12-24 shorten the README and raise the Rust version to 1.95
+404db16 2026-12-24 release 0.6.0
+
+# ours: the commits of search-ui-polish since the merge base (oldest first)
+66c919b add quoted exact words, case-folded globs, and an Allow typos switch
+b300733 screenshot example: draw on Linux too, and replay steps before the picture
+17a460e make return and down arrow in the search field wait for the results
+8dc26ad ignore letter case in search words typed with a capital
+bc834b7 don't flash placeholders at no results or show rows that aren't results
+dbadd3c stop a content search as soon as the search changes or ends
+caceef3 start each file's preview at its top, not where the last one was left
+da6a5b9 don't count letters in a search location's own path as a match
+3836a5e add --here to search only in the folder opened
+918c6a7 show keyboard shortcuts in tooltips, and Finder's keys in macOS menus
+7ef1f95 start results at the top, and end a search where the folder was left
+595ce0f keep the keyboard where it was after a click in the search scope bar
+40f8e86 list a content search's files up to the limit and say when more match
+82f79a2 make folder filters work with any kind and with kind folder
+9cf7635 make escape in an empty search or filter field move to the files
+69b956f add a right-click menu of the places back and forward lead to
+65da066 find presentations and more by kind, and keep to a typed extension
+06d84e9 try a search syntax example with a click, and say if typos are off
+26ab60c sort results among every match, and show their dates and permissions
+7228253 open a contents search result's preview at the matching line
+e746db6 make return in the search and name fields work with quick look open
+c27b4b5 show the Cmd keys for refresh, open, and quick look in macOS menus
+5ebf1cf search one folder whatever its name, and never outside it
+323f173 make back return to a search's results, and from them to the folder
+c28f42d dim toolbar buttons that can't be pressed
+66d4fad scroll table previews down to the rows that don't fit
+a6b81fc show a result in its enclosing folder with Cmd+Return
+60df179 save a search from the scope bar, and keep a smart folder's filter to it
+153eb8f keep search results and recents up to date with files that come and go
+ca4fbee choose the nu to use in settings, and use it without a restart
+d85ca95 list equal matches newest first and in a fixed order
+f60d2e4 say what left the file area empty, and offer the way out of it
+5624239 show only near misses when a search matches nothing without typos
+4e5b448 keep the keys working after the sidebar hides or a bar is clicked
+7e5689c scroll the tab bar when the tabs don't fit, and keep + in reach
+f5562db keep collapsed groups' headers, and give an empty folder its menu
+52e7de4 read a preview again when its file changes, and after a refresh
+c0605b6 open an item only when both clicks of a double-click are on it
+7e8df53 keep what's selected in the column view when a column is read again
+e2e1672 show a new folder to name it when a group or a filter would hide it
+ac62eaf let a tab take dropped items, close on a middle click, and close others
+1acaff3 keep a folder of photos from filling memory with full-size images
+ddefe96 let nothing act on the items of a place the window has left
+ffb02de mend dead keys, swallowed clicks, and a search run again for nothing
+5e68c44 run a filter again when an item's size or date changes, and on refresh
+a085120 search a folder where it is, however its path is spelled
+4efa254 keep the item a press lands on selected when the press ends a rename
+362de8f find a name by its accented letters however the name stores them
+bf654d0 find the file a typo meant even where a path has its letters by chance
+5d53524 write the branch's improvements into the changelog
