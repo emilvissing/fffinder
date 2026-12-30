@@ -11,4 +11,3 @@ Working notes of the merge of `main` (404db16, release 0.6.0) into `search-ui-po
 | `tests-expected.txt` | Those test names, one a line. |
 | `commits.txt`, `records.txt` | Both sides' commits; our commits and their records in `done/`. |
 | `reports/` | Each agent's report: what conflicted, what was decided, what a reviewer should attack. |
-| `wip/merge-in-progress.patch` | While the merge is not finished: the working tree against `search-ui-polish`, saved so that a lost container cannot lose the work. It is removed when the merge is on the branch. |

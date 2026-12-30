@@ -1,6 +1,6 @@
 # Handover: where the work stands
 
-Written on 30 Dec 2026 and last updated at 21:40 UTC, so that the work can be picked up from another machine or another session.
+Written on 30 Dec 2026 and last updated at 22:40 UTC, so that the work can be picked up from another machine or another session.
 It is updated as the merge goes on; the time above says how old it is.
 
 ## The fork (emilvissing/fffinder)
@@ -8,14 +8,15 @@ It is updated as the merge goes on; the time above says how old it is.
 | Branch | At | What it is |
 | --- | --- | --- |
 | `main` | `404db16` | Upstream's release 0.6.0. Synced with fdncred/fffinder on 30 Dec (a fast-forward of 17 commits). The tags `v0.5.2` and `v0.6.0` were not copied: pushing a version tag starts `release.yml` on the fork if Actions is on. |
-| `search-ui-polish` | `5d53524` | The 47 improvements and their changelog, as finished on 20 Nov. It stays here until the merge below is verified and pushed. |
+| `search-ui-polish` | `a1a22ef` | The 47 improvements with upstream's release 0.6.0 merged in (the merge commit, pushed on 30 Dec at 22:38 UTC). Before the merge it was `5d53524`. A second commit with the fixes of the merge's review follows. |
 | `exact-words` | `66c919b` | Three commits, all of them in `search-ui-polish`. Two are upstream by now (the Full Disk Access fix); the third, quoted words, is not. |
 | `search-ui-polish-notes` | this branch | Notes, records, tools, the backlog (`later.md`). No code. |
 
 ## In progress: merging `main` into `search-ui-polish`
 
-Asked for by the owner on 30 Dec ("Merge main in"). A merge, not a rebase; it is pushed with a plain push once
-the whole suite passes.
+Asked for by the owner on 30 Dec ("Merge main in"). A merge, not a rebase. The merge commit `a1a22ef` passed the
+whole suite and was pushed at the owner's word before its review had finished; what the review finds is fixed in a
+second commit on top.
 
 What conflicted: 13 files, 34 places. Upstream brought the Trash leaving the index at once, saved indexes,
 fff-search 0.12.1, GPUI Kit 1.1 with renamed crates, a shortened README and two releases.
@@ -24,20 +25,9 @@ fff-search 0.12.1, GPUI Kit 1.1 with renamed crates, a shortened README and two 
 | --- | --- |
 | Manifests, `Cargo.lock`, `crates/fffinder-core` | Done. 215 tests in the crate, 214 pass and one fails only as root. Report: `reports/engine.md`. |
 | `CHANGELOG.md`, `README.md`, `docs/` | Done. Report: `reports/docs.md`. |
-| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | Done. The merge commit exists in the cloud container (`a1a22ef`, not pushed). On it: formatting and clippy clean, 878 tests pass and three fail only as root, the `term` feature's checks pass, the Nushell scripts check, and it type-checks for Windows and macOS. Report: `reports/app.md`. |
-| Review of the merge by three independent readers, then fixes | Started at 21:35 UTC. |
-| Final checks (the whole suite, the `term` feature, Nushell scripts, Windows and macOS compile check), push | Not started. |
-
-Until the merge is pushed, it is only in the cloud container. `wip/merge-in-progress.patch` is a snapshot of it
-against `search-ui-polish` (`5d53524`); its date is this file's commit. To put it into a clone:
-
-    git checkout search-ui-polish            # at 5d53524
-    git merge -s ours --no-commit main       # records main as the second parent and changes nothing
-    git apply --index merge-0.6.0/wip/merge-in-progress.patch
-
-The snapshot is the merge commit as it stood before review; `wip/merge-commit-message.txt` is its message. After
-the three commands, `git commit -F merge-0.6.0/wip/merge-commit-message.txt` makes the same merge commit.
-Once the merge is on `search-ui-polish`, the patch is removed and none of this is needed.
+| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | Done and pushed: `a1a22ef`. On it: formatting and clippy clean, 878 tests pass and three fail only as root, the `term` feature's checks pass, the Nushell scripts check, and it type-checks for Windows and macOS. Report: `reports/app.md`. |
+| Review of the merge by three independent readers, then fixes | Running in the cloud session since 21:35 UTC. Its fixes come as a second commit on `search-ui-polish`. |
+| Final checks on the second commit, push | After the review. |
 
 Read before working on it: `BRIEF.md` (the rules every agent followed, and the places where the two sides meet),
 `baselines.md` (what each parent passes; the merged tree must run the 879 tests named in `tests-expected.txt`), and
