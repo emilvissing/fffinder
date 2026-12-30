@@ -10759,7 +10759,7 @@ index e3aa9e8..02a53bc 100644
              .current_folder()
              .map(Path::to_path_buf)
 diff --git a/src/finder/mod.rs b/src/finder/mod.rs
-index c09315c..d7c54a8 100644
+index c09315c..deeed14 100644
 --- a/src/finder/mod.rs
 +++ b/src/finder/mod.rs
 @@ -617,6 +617,8 @@ pub struct Finder {
@@ -10779,42 +10779,33 @@ index c09315c..d7c54a8 100644
              item_menu_at: None,
              message_button_clicked: false,
              presses: views::Presses::default(),
-@@ -1668,6 +1671,7 @@ impl Finder {
-                     None => HashSet::new(),
-                 };
-                 this.rebuild_rows(cx);
-+<<<<<<< ours
-                 // One of them that is still listed keeps the selection. An
-                 // item inside a folder that was open in the list isn't: its
-                 // row was under the folder's old name, and the folder is
-@@ -1690,12 +1694,45 @@ impl Finder {
+@@ -1675,17 +1678,8 @@ impl Finder {
+                 // nothing selected.
+                 let kept = |path: &&Path| others.contains(*path);
+                 let another = !others.is_empty() && this.selected_among_rows().iter().any(kept);
+-                let found: Vec<usize> = select
+-                    .iter()
+-                    .filter_map(|path| this.rows.iter().position(|r| r.entry.path == *path))
+-                    .collect();
+-                if !another && let Some((&first, rest)) = found.split_first() {
+-                    this.selection.select_only(first);
+-                    for &ix in rest {
+-                        this.selection.toggle(ix);
+-                    }
+-                    this.scroll_to(first);
+-                    this.select_row_in_columns(first, cx);
++                if !another {
++                    this.select_paths(&select, cx);
+                 }
                  // For what stays selected too: its file may have come back
                  // another size or date, and its preview is read again then.
-                 this.selection_changed(cx);
-+||||||| base
-+                let found: Vec<usize> = select
-+                    .iter()
-+                    .filter_map(|path| this.rows.iter().position(|r| r.entry.path == *path))
-+                    .collect();
-+                if let Some((&first, rest)) = found.split_first() {
-+                    this.selection.select_only(first);
-+                    for &ix in rest {
-+                        this.selection.toggle(ix);
-+                    }
-+                    this.scroll_to(first);
-+                    this.selection_changed(cx);
-+                }
-+=======
-+                this.select_paths(&select, cx);
-+>>>>>>> theirs
-                 cx.notify();
-             })
-             .ok();
+@@ -1696,6 +1690,24 @@ impl Finder {
          });
      }
  
 +    /// Select the rows showing `paths`, with the first scrolled into view;
-+    /// paths not shown are passed over.
++    /// paths not shown are passed over. What follows from a new selection,
++    /// as its preview does, is left to the caller.
 +    fn select_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
 +        let found: Vec<usize> = paths
 +            .iter()
@@ -10826,87 +10817,47 @@ index c09315c..d7c54a8 100644
 +                self.selection.toggle(ix);
 +            }
 +            self.scroll_to(first);
-+            self.selection_changed(cx);
++            self.select_row_in_columns(first, cx);
 +        }
 +    }
 +
      /// Reload quietly what changed on disk: the folder the window shows,
      /// folders open in place in the list, and the column view's panes.
      /// Their change times are read off the UI thread, so a stalled network
-@@ -2330,6 +2367,7 @@ impl Finder {
-         let abort = self.search_abort.flag();
-         let engine = self.engine.clone();
-         let engine_for_retry = self.engine.clone();
-+<<<<<<< ours
-         let quiet = stale.is_some();
-         // The answer is as the index is from here on, and a search asked for
-         // is as good as new: it follows the index closely again.
-@@ -2338,6 +2376,18 @@ impl Finder {
+@@ -2338,6 +2350,7 @@ impl Finder {
              false => self.results_behind = Behind::as_of(self.engine.changes().0),
          }
          let scope = self.searched_folder();
-+||||||| base
-+        let scope = match self.scope {
-+            SearchScope::Computer => None,
-+            SearchScope::Folder => self.current_folder().map(Path::to_path_buf),
-+        };
-+=======
-+        let scope = match self.scope {
-+            SearchScope::Computer => None,
-+            SearchScope::Folder => self.current_folder().map(Path::to_path_buf),
-+        };
 +        let scope_for_retry = scope.clone();
-+>>>>>>> theirs
          let query = self.query.clone();
          let contents = self.search_contents;
          // A filter applies after the search, so fetch more for it to work on.
-@@ -2376,10 +2426,27 @@ impl Finder {
+@@ -2376,9 +2389,12 @@ impl Finder {
                  })
                  .ok();
              }
-+<<<<<<< ours
-             let (rows, hits, stats) = cx
-+||||||| base
-+            let (rows, stats) = cx
-+=======
-+            let (rows, stats, pending) = cx
-+>>>>>>> theirs
+-            let (rows, hits, stats) = cx
++            let (rows, hits, stats, pending) = cx
                  .background_spawn(async move {
-+<<<<<<< ours
-                     if contents {
-                         content_search(&engine, &query, scope, request.limit, &abort)
-+||||||| base
-+                    if contents {
-+                        content_search(&engine, &query, scope, request.limit)
-+=======
+-                    if contents {
 +                    // Counted before the search, so an index that opens while
 +                    // it runs isn't missed.
 +                    let pending = engine.pending(scope.as_deref());
-+                    let (rows, stats) = if contents {
-+                        content_search(&engine, &query, scope, request.limit)
-+>>>>>>> theirs
++                    let (rows, hits, stats) = if contents {
+                         content_search(&engine, &query, scope, request.limit, &abort)
                      } else {
                          let response = engine.search(&request);
-                         // The results stay current only while the indexes
-@@ -2401,8 +2468,17 @@ impl Finder {
-                             indexing: response.indexing,
+@@ -2402,7 +2418,8 @@ impl Finder {
                              stopped: false,
                          };
-+<<<<<<< ours
                          (rows, HashMap::new(), stats)
-                     }
-+||||||| base
-+                        (rows, stats)
-+                    }
-+=======
-+                        (rows, stats)
+-                    }
 +                    };
-+                    (rows, stats, pending)
-+>>>>>>> theirs
++                    (rows, hits, stats, pending)
                  })
                  .await;
              let retry = this
-@@ -2464,18 +2540,14 @@ impl Finder {
+@@ -2464,18 +2481,14 @@ impl Finder {
                  })
                  .unwrap_or(false);
              if retry {
@@ -11045,10 +10996,10 @@ index 90ec547..51f2275 100644
  
      /// Cmd+T. Without tabs (a picker), a new window instead.
 diff --git a/src/finder/trash.rs b/src/finder/trash.rs
-index 767c369..98ace4c 100644
+index 767c369..02518a0 100644
 --- a/src/finder/trash.rs
 +++ b/src/finder/trash.rs
-@@ -7,10 +7,15 @@ use super::views::DraggedFiles;
+@@ -7,10 +7,10 @@ use super::views::DraggedFiles;
  use crate::actions::*;
  use crate::model::Location;
  use crate::theme::ui;
@@ -11056,16 +11007,12 @@ index 767c369..98ace4c 100644
 +use crate::trash_bin::{self, Bin, TrashError, TrashStopped, Trashed};
  use crate::undo::{self, Change, Step};
  use fffinder_core::ops;
-+<<<<<<< ours
- use fffinder_core::{FileEntry, ViewMode};
-+||||||| base
-+=======
-+use fffinder_core::{FileEntry, Gone, Leaving};
-+>>>>>>> theirs
+-use fffinder_core::{FileEntry, ViewMode};
++use fffinder_core::{FileEntry, Gone, Leaving, ViewMode};
  use gpui_kit::component::button::{Button, ButtonVariant};
  use gpui_kit::component::input;
  use gpui_kit::component::notification::NotificationType;
-@@ -21,6 +26,42 @@ use gpui_kit::*;
+@@ -21,6 +21,42 @@ use gpui_kit::*;
  use std::collections::HashSet;
  use std::path::{Path, PathBuf};
  
@@ -11108,7 +11055,7 @@ index 767c369..98ace4c 100644
  impl Finder {
      /// Cmd+Backspace: move the selection to the Trash, or in the Trash, put
      /// it back.
-@@ -66,20 +107,28 @@ impl Finder {
+@@ -66,20 +102,22 @@ impl Finder {
          let bin = trash_bin::bin(cx);
          let paths = ops::outermost(&paths);
          cx.spawn_in(window, async move |this, cx| {
@@ -11123,13 +11070,8 @@ index 767c369..98ace4c 100644
 +                })
 +                .await;
              this.update_in(cx, |this, window, cx| {
-+<<<<<<< ours
-                 let next = item_after(&this.selection_list(), &gone);
-+||||||| base
-+                let next = item_after(&this.rows, &gone);
-+=======
-+                let next = item_after(&this.rows, &tried);
-+>>>>>>> theirs
+-                let next = item_after(&this.selection_list(), &gone);
++                let next = item_after(&this.selection_list(), &tried);
                  // The window leaves a folder that went to the Trash, or was
                  // inside one that did, for the folder that held it.
                  let leave_for = this
@@ -11145,7 +11087,7 @@ index 767c369..98ace4c 100644
                      .map(Path::to_path_buf);
                  this.selection.clear();
                  // What went before a failure can still be put back.
-@@ -98,7 +147,7 @@ impl Finder {
+@@ -98,7 +136,7 @@ impl Finder {
                          cx,
                      );
                      // What's still there stays selected, to try again.
@@ -11154,7 +11096,7 @@ index 767c369..98ace4c 100644
                          .into_iter()
                          .filter(|path| path.symlink_metadata().is_ok())
                          .collect();
-@@ -109,7 +158,7 @@ impl Finder {
+@@ -109,7 +147,7 @@ impl Finder {
                  if let Some(parent) = leave_for {
                      this.navigate(Location::Folder(parent), window, cx);
                  }
@@ -11163,7 +11105,7 @@ index 767c369..98ace4c 100644
              })
              .ok();
          })
-@@ -137,7 +186,14 @@ impl Finder {
+@@ -137,7 +175,14 @@ impl Finder {
              return;
          }
          let bin = trash_bin::bin(cx);
@@ -11179,7 +11121,7 @@ index 767c369..98ace4c 100644
      }
  
      /// Delete the selection for good, after asking.
-@@ -160,10 +216,14 @@ impl Finder {
+@@ -160,10 +205,14 @@ impl Finder {
          let paths = ops::outermost(&paths);
          let bin = trash_bin::bin(cx);
          self.confirm_danger(title, "Delete", window, cx, move || match &trashed {
@@ -11198,7 +11140,7 @@ index 767c369..98ace4c 100644
          });
      }
  
-@@ -183,7 +243,10 @@ impl Finder {
+@@ -183,7 +232,10 @@ impl Finder {
              "Empty Trash",
              window,
              cx,
@@ -11210,7 +11152,7 @@ index 767c369..98ace4c 100644
          );
      }
  
-@@ -194,7 +257,7 @@ impl Finder {
+@@ -194,7 +246,7 @@ impl Finder {
          ok: &'static str,
          window: &mut Window,
          cx: &mut Context<Self>,
@@ -11219,7 +11161,7 @@ index 767c369..98ace4c 100644
      ) {
          self.focus_before_dialog(window, cx);
          let view = cx.entity();
-@@ -217,7 +280,7 @@ impl Finder {
+@@ -217,7 +269,7 @@ impl Finder {
      /// Run file work off the UI thread, then reload what changed.
      fn run_file_job(
          &mut self,
@@ -11228,7 +11170,7 @@ index 767c369..98ace4c 100644
          window: &mut Window,
          cx: &mut Context<Self>,
      ) {
-@@ -225,7 +288,7 @@ impl Finder {
+@@ -225,7 +277,7 @@ impl Finder {
              return;
          }
          cx.spawn_in(window, async move |this, cx| {
@@ -11237,7 +11179,7 @@ index 767c369..98ace4c 100644
              this.update_in(cx, |this, window, cx| {
                  if let Err(err) = result {
                      window.push_notification((NotificationType::Error, err.to_string()), cx);
-@@ -233,7 +296,7 @@ impl Finder {
+@@ -233,7 +285,7 @@ impl Finder {
                  let selected = this.selected_entries().into_iter().map(|e| e.path);
                  let next = item_after(&this.selection_list(), &selected.collect::<Vec<_>>());
                  this.selection.clear();
@@ -11246,7 +11188,7 @@ index 767c369..98ace4c 100644
              })
              .ok();
          })
-@@ -302,14 +365,28 @@ impl Finder {
+@@ -302,14 +354,28 @@ impl Finder {
              return;
          };
          let bin = trash_bin::bin(cx);
@@ -11277,7 +11219,7 @@ index 767c369..98ace4c 100644
                  // What Undo or Redo moved is followed like any other move.
                  let made = match &result {
                      Ok(reversed) => &reversed.opposite,
-@@ -325,7 +402,7 @@ impl Finder {
+@@ -325,7 +391,7 @@ impl Finder {
                              change: reversed.opposite,
                          };
                          undo::stepped(step, opposite, cx);
@@ -11286,7 +11228,7 @@ index 767c369..98ace4c 100644
                          window.push_notification(format!("{} {name}", step.past()), cx);
                      }
                      Err(stopped) => {
-@@ -339,7 +416,7 @@ impl Finder {
+@@ -339,7 +405,7 @@ impl Finder {
                              cx,
                          );
                          undo::put_back(step, undo::Operation { name, change: left }, cx);
@@ -11295,20 +11237,10 @@ index 767c369..98ace4c 100644
                          let verb = match step {
                              Step::Undo => "undo",
                              Step::Redo => "redo",
-@@ -381,6 +458,7 @@ impl Finder {
-         self.tell_others(cx);
+@@ -392,6 +458,82 @@ impl Finder {
+         }
      }
  
-+<<<<<<< ours
-     /// The items of the list the selection is in, in the order shown: the
-     /// rows, or in the column view the items of the column in use.
-     fn selection_list(&self) -> Vec<&Path> {
-@@ -390,6 +468,83 @@ impl Finder {
-             }
-             _ => super::paths_of(&self.rows).collect(),
-         }
-+||||||| base
-+=======
 +    /// Files changed on disk, some of them by leaving it or coming back from
 +    /// the Trash. The window catches up now. The index catches up off the
 +    /// UI thread, and then what this tab shows from it and the other tabs,
@@ -11383,30 +11315,21 @@ index 767c369..98ace4c 100644
 +            }
 +        }
 +        self.tell_others(cx);
-+>>>>>>> theirs
-     }
- 
++    }
++
      /// The bar over the Trash, with its Empty button.
-@@ -433,15 +588,49 @@ pub(super) fn trash_drop_target<E: InteractiveElement>(el: E, cx: &mut Context<F
+     pub(super) fn render_trash_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+         let theme = cx.theme();
+@@ -433,7 +575,7 @@ pub(super) fn trash_drop_target<E: InteractiveElement>(el: E, cx: &mut Context<F
  /// going goes with it.
  fn item_after(list: &[&Path], gone: &[PathBuf]) -> Option<PathBuf> {
      let gone: HashSet<&Path> = gone.iter().map(PathBuf::as_path).collect();
-+<<<<<<< ours
-     let is_gone = |item: &&Path| item.ancestors().any(|dir| gone.contains(dir));
+-    let is_gone = |item: &&Path| item.ancestors().any(|dir| gone.contains(dir));
++    let is_gone = |item: &&Path| inside_any(item, &gone);
      let last = list.iter().rposition(is_gone)?;
      list[last + 1..]
-+||||||| base
-+    let is_gone = |row: &super::Row| row.entry.path.ancestors().any(|dir| gone.contains(dir));
-+    let last = rows.iter().rposition(is_gone)?;
-+    rows[last + 1..]
-+=======
-+    let is_gone = |row: &super::Row| inside_any(&row.entry.path, &gone);
-+    let last = rows.iter().rposition(is_gone)?;
-+    rows[last + 1..]
-+>>>>>>> theirs
          .iter()
-         .chain(list[..last].iter().rev())
-         .find(|item| !is_gone(item))
+@@ -442,6 +584,30 @@ fn item_after(list: &[&Path], gone: &[PathBuf]) -> Option<PathBuf> {
          .map(|item| item.to_path_buf())
  }
  
@@ -11437,42 +11360,16 @@ index 767c369..98ace4c 100644
  /// The folder an item in the Trash came from, as the list shows it.
  pub(super) fn original_folder(item: &Trashed) -> String {
      item.original
-@@ -462,11 +651,107 @@ pub(super) fn can_put_back(trashed: &[Trashed], entries: &[FileEntry]) -> bool {
+@@ -462,9 +628,66 @@ pub(super) fn can_put_back(trashed: &[Trashed], entries: &[FileEntry]) -> bool {
  
  #[cfg(test)]
  mod tests {
-+<<<<<<< ours
-+    use super::item_after;
-+||||||| base
-     use super::item_after;
-+    use crate::finder::Row;
-+    use fffinder_core::FileEntry;
-+=======
+-    use super::item_after;
 +    use super::{IndexUpdate, delete_trashed, item_after, out_of_trash};
-+    use crate::finder::Row;
 +    use crate::trash_bin::{Bin, FolderBin};
-+    use fffinder_core::{FileEntry, Gone, Leaving};
-+>>>>>>> theirs
++    use fffinder_core::{Gone, Leaving};
      use std::path::{Path, PathBuf};
  
-+<<<<<<< ours
-     /// An item for each of `names` under `/list`, which needn't exist.
-     fn items(names: &[&str]) -> Vec<PathBuf> {
-+||||||| base
-+    /// A row for each of `names` under `/list`, which needn't exist.
-+    fn rows(names: &[&str]) -> Vec<Row> {
-+        let meta = std::fs::metadata(std::env::temp_dir()).unwrap();
-+        names
-+            .iter()
-+            .map(|name| {
-+                let entry = FileEntry::from_metadata(Path::new("/list").join(name), &meta, false);
-+                Row::new(entry, Vec::new(), None)
-+            })
-+            .collect()
-+    }
-+
-+    fn gone(names: &[&str]) -> Vec<PathBuf> {
-+=======
 +    #[test]
 +    fn deleting_from_the_trash_notes_what_left() -> Result<(), Box<dyn std::error::Error>> {
 +        let dir =
@@ -11528,25 +11425,11 @@ index 767c369..98ace4c 100644
 +        assert!(!IndexUpdate::left(gone).is_empty());
 +    }
 +
-+    /// A row for each of `names` under `/list`, which needn't exist.
-+    fn rows(names: &[&str]) -> Vec<Row> {
-+        let meta = std::fs::metadata(std::env::temp_dir()).unwrap();
-+        names
-+            .iter()
-+            .map(|name| {
-+                let entry = FileEntry::from_metadata(Path::new("/list").join(name), &meta, false);
-+                Row::new(entry, Vec::new(), None)
-+            })
-+            .collect()
-+    }
-+
-+    fn gone(names: &[&str]) -> Vec<PathBuf> {
-+>>>>>>> theirs
+     /// An item for each of `names` under `/list`, which needn't exist.
+     fn items(names: &[&str]) -> Vec<PathBuf> {
          names
-             .iter()
-             .map(|name| Path::new("/list").join(name))
 diff --git a/src/lib.rs b/src/lib.rs
-index 6e01e7c..3125197 100644
+index 6e01e7c..aaf2bff 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -103,9 +103,9 @@ pub fn run(args: args::Args) {
@@ -11582,7 +11465,7 @@ index 6e01e7c..3125197 100644
          }
          cx.on_action(move |_: &actions::Quit, cx: &mut App| {
              if picker.is_some() {
-@@ -139,12 +148,13 @@ pub fn run(args: args::Args) {
+@@ -139,24 +148,30 @@ pub fn run(args: args::Args) {
          });
          cx.on_action(|_: &actions::NewWindow, cx: &mut App| {
              let config = settings::current(cx);
@@ -11593,22 +11476,19 @@ index 6e01e7c..3125197 100644
              cx.set_global(disk_access::Checked(access));
              cx.set_global(disk_access::IndexHeld(hold_index));
          }
-+<<<<<<< ours
-         let opened = open_window(start, args.query.clone(), picker, cx);
-         // A window opens set to search every location. One that opened with
-         // a search is narrowed to its folder before that search has answered.
-@@ -157,6 +167,32 @@ pub fn run(args: args::Args) {
-         if hold_index {
-             ask_for_disk_access(cx);
-         }
-+||||||| base
-+        open_window(start, args.query.clone(), picker, cx);
-+        cx.activate(true);
-+        if hold_index {
-+            ask_for_disk_access(cx);
-+        }
-+=======
-+        let opening = open_window(start, args.query.clone(), picker, cx);
+-        let opened = open_window(start, args.query.clone(), picker, cx);
+-        // A window opens set to search every location. One that opened with
+-        // a search is narrowed to its folder before that search has answered.
+-        if args.here
+-            && let Some((_, finder)) = opened
+-        {
+-            finder.update(cx, |f, cx| f.search_here(cx));
+-        }
+-        cx.activate(true);
+-        if hold_index {
+-            ask_for_disk_access(cx);
+-        }
++        let opening = open_window_scoped(start, args.query.clone(), args.here, picker, cx);
 +        cx.spawn(async move |cx| {
 +            opening.await;
 +            cx.update(|cx| {
@@ -11626,11 +11506,10 @@ index 6e01e7c..3125197 100644
 +            }
 +        })
 +        .detach();
-+>>>>>>> theirs
      });
  }
  
-@@ -171,9 +207,14 @@ fn ask_for_disk_access(cx: &mut App) {
+@@ -171,9 +186,14 @@ fn ask_for_disk_access(cx: &mut App) {
      }
  }
  
@@ -11647,7 +11526,7 @@ index 6e01e7c..3125197 100644
  
  impl Global for Windows {}
  
-@@ -186,7 +227,7 @@ impl Global for ServerGuard {}
+@@ -186,7 +206,7 @@ impl Global for ServerGuard {}
  /// and the tab it shows.
  fn frontmost(cx: &mut App) -> Option<(AnyWindowHandle, Entity<Finder>)> {
      let active = cx.active_window();
@@ -11656,7 +11535,7 @@ index 6e01e7c..3125197 100644
      windows.retain(|(_, view)| view.upgrade().is_some());
      let pick = windows
          .iter()
-@@ -198,8 +239,12 @@ fn frontmost(cx: &mut App) -> Option<(AnyWindowHandle, Entity<Finder>)> {
+@@ -198,8 +218,12 @@ fn frontmost(cx: &mut App) -> Option<(AnyWindowHandle, Entity<Finder>)> {
      Some((handle, finder))
  }
  
@@ -11671,7 +11550,7 @@ index 6e01e7c..3125197 100644
      let (tx, rx) = async_channel::unbounded();
      match server::start(engine, Some(tx)) {
          Ok(server) => {
-@@ -210,21 +255,17 @@ fn serve(engine: std::sync::Arc<Engine>, cx: &mut App) {
+@@ -210,21 +234,17 @@ fn serve(engine: std::sync::Arc<Engine>, cx: &mut App) {
                  async {}
              })
              .detach();
@@ -11697,7 +11576,7 @@ index 6e01e7c..3125197 100644
      use serde_json::json;
      use server::UiRequest;
      match request {
-@@ -233,6 +274,7 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
+@@ -233,6 +253,7 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
                  .map(|(_, view)| view.read(cx).selection_json(all))
                  .ok_or_else(|| "no window is open".to_string());
              let _ = reply.send(answer);
@@ -11705,7 +11584,7 @@ index 6e01e7c..3125197 100644
          }
          UiRequest::Show {
              paths,
-@@ -244,9 +286,10 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
+@@ -244,9 +265,10 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
                  paths.into_iter().partition(|p| !p.exists());
              if found.is_empty() {
                  let _ = reply.send(Err("none of the paths exist".into()));
@@ -11717,7 +11596,7 @@ index 6e01e7c..3125197 100644
              match frontmost(cx) {
                  Some((handle, view)) => {
                      let _ = handle.update(cx, |_, window, cx| {
-@@ -259,18 +302,29 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
+@@ -259,11 +281,15 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
                          title,
                          paths: std::sync::Arc::new(found),
                      };
@@ -11734,36 +11613,25 @@ index 6e01e7c..3125197 100644
 +                cx,
 +            )
          }
-+<<<<<<< ours
          UiRequest::Open {
              path,
-             query,
+@@ -271,6 +297,7 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
              in_folder,
              reply,
          } => {
-+||||||| base
-+        UiRequest::Open { path, query, reply } => {
-+=======
-+        UiRequest::Open { path, query, reply } => {
 +            let mut opening = Task::ready(None);
-+>>>>>>> theirs
              match frontmost(cx) {
                  Some((handle, view)) => {
                      let _ = handle.update(cx, |_, window, cx| {
-@@ -282,18 +336,38 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
+@@ -282,18 +309,29 @@ fn handle_request(request: server::UiRequest, cx: &mut App) {
                  }
                  None => {
                      let start = start_location(path.as_ref(), &settings::current(cx));
-+<<<<<<< ours
-                     let opened = open_window(start, query, None, cx);
-                     if in_folder && let Some((_, finder)) = opened {
-                         finder.update(cx, |f, cx| f.search_here(cx));
-                     }
-+||||||| base
-+                    open_window(start, query, None, cx);
-+=======
-+                    opening = open_window(start, query, None, cx);
-+>>>>>>> theirs
+-                    let opened = open_window(start, query, None, cx);
+-                    if in_folder && let Some((_, finder)) = opened {
+-                        finder.update(cx, |f, cx| f.search_here(cx));
+-                    }
++                    opening = open_window_scoped(start, query, in_folder, None, cx);
                  }
              }
 -            cx.activate(true);
@@ -11791,7 +11659,7 @@ index 6e01e7c..3125197 100644
  /// Kit, theme, shared state, key bindings, and menus.
  pub fn init(cx: &mut App, state: AppState, appearance: fffinder_core::Appearance) {
      gpui_kit::init(cx);
-@@ -383,7 +457,10 @@ fn placed_bounds(
+@@ -383,7 +421,10 @@ fn placed_bounds(
  
  /// A new window at the usual size, in the middle of the screen.
  fn centered_place(cx: &App) -> (WindowBounds, Option<DisplayId>) {
@@ -11803,7 +11671,7 @@ index 6e01e7c..3125197 100644
  }
  
  /// Where a new browser window goes: where the last one was, or the middle of
-@@ -447,12 +524,25 @@ pub fn window_options(title: SharedString) -> WindowOptions {
+@@ -447,12 +488,47 @@ pub fn window_options(title: SharedString) -> WindowOptions {
      }
  }
  
@@ -11827,10 +11695,32 @@ index 6e01e7c..3125197 100644
      cx: &mut App,
 -) -> Option<(AnyWindowHandle, Entity<Finder>)> {
 +) -> Task<Option<(AnyWindowHandle, Entity<Finder>)>> {
++    open_window_scoped(start, query, false, picker, cx)
++}
++
++/// [`open_window`], with the window set to search only in the folder it
++/// opens, as `--here` asks.
++pub fn open_window_here(
++    start: Location,
++    query: Option<String>,
++    picker: Option<PickerOptions>,
++    cx: &mut App,
++) -> Task<Option<(AnyWindowHandle, Entity<Finder>)>> {
++    open_window_scoped(start, query, true, picker, cx)
++}
++
++/// [`open_window`], or with `here` [`open_window_here`].
++fn open_window_scoped(
++    start: Location,
++    query: Option<String>,
++    here: bool,
++    picker: Option<PickerOptions>,
++    cx: &mut App,
++) -> Task<Option<(AnyWindowHandle, Entity<Finder>)>> {
      let title: SharedString = match picker {
          Some(PickerOptions { multiple: true }) => "Choose Files".into(),
          Some(_) => "Choose a File".into(),
-@@ -469,7 +559,8 @@ pub fn open_window(
+@@ -469,30 +545,42 @@ pub fn open_window(
          display_id,
          ..window_options(title.clone())
      };
@@ -11840,7 +11730,17 @@ index 6e01e7c..3125197 100644
          window.set_window_title(&title);
          graphics::report(window);
          if picker.is_some() {
-@@ -480,19 +571,23 @@ pub fn open_window(
+             window.on_window_should_close(cx, |_, _| picker::cancel());
+         }
+         let view = cx.new(|cx| workspace::Workspace::new(start, query, picker, window, cx));
++        // A window opens set to search every location. One that opened with
++        // a search is narrowed to its folder here, where it is made: before
++        // that search has answered, which it can't until this update is over.
++        if here {
++            let finder = view.read(cx).active().clone();
++            finder.update(cx, |f, cx| f.search_here(cx));
++        }
+         let focus = view.read(cx).active().read(cx).files_focus_handle();
          focus.focus(window, cx);
          view
      });
@@ -11998,24 +11898,19 @@ index 96c65d3..03679ea 100644
          };
          let root = dir.to_path_buf();
 diff --git a/tests/controls.rs b/tests/controls.rs
-index ba1a3ea..b675b46 100644
+index ba1a3ea..7aca1fb 100644
 --- a/tests/controls.rs
 +++ b/tests/controls.rs
-@@ -13,8 +13,13 @@ use fffinder_core::terminals::{Launch, Terminal};
- use fffinder_core::{Appearance, GroupKey, KindFilter, SmartFolder, SortKey, ViewMode};
+@@ -14,7 +14,7 @@ use fffinder_core::{Appearance, GroupKey, KindFilter, SmartFolder, SortKey, View
  use gpui_kit::Action as _;
  use gpui_kit::component::ActiveTheme as _;
-+<<<<<<< ours
  use gpui_kit::component::kbd::Kbd;
- use gpui_kit::{Focusable as _, KeyContext, TestAppContext};
-+||||||| base
-+=======
-+use gpui_kit::{point, px};
-+>>>>>>> theirs
+-use gpui_kit::{Focusable as _, KeyContext, TestAppContext};
++use gpui_kit::{Focusable as _, KeyContext, TestAppContext, point, px};
  use serde_json::json;
  use std::path::PathBuf;
  use std::sync::atomic::Ordering;
-@@ -451,7 +456,6 @@ fn sort_menu_items(cx: &mut TestAppContext) {
+@@ -451,7 +451,6 @@ fn sort_menu_items(cx: &mut TestAppContext) {
      assert_eq!(
          ui.menu_labels(),
          [
@@ -12023,92 +11918,24 @@ index ba1a3ea..b675b46 100644
              "Name",
              "Date Modified",
              "Date Created",
-@@ -4477,6 +4481,7 @@ fn the_keyboard_stays_in_the_window_when_a_smart_folder_takes_the_filter_bar_awa
-     assert!(!ui.exists("filter-input"));
-     assert!(ui.files_focused());
+@@ -3256,6 +3255,8 @@ fn settings_text_sizes(cx: &mut TestAppContext) {
  
-+<<<<<<< ours
-     // The window's own bar goes when a Smart Folder with no filter comes
-     // back, and keys still reach the window after that.
-     ui.click(("smart", 1usize));
-@@ -4490,6 +4495,35 @@ fn the_keyboard_stays_in_the_window_when_a_smart_folder_takes_the_filter_bar_awa
-     ui.press(&cmd("["));
-     assert!(!ui.read(|f| f.is_searching()));
-     assert!(ui.exists("filter-input"), "the window's own bar is back");
-+||||||| base
-+    // Nushell text size has its own row; both reset from their labels.
-+    ui.press(&cmd(","));
-+    ui.click("nu-text-bigger");
-+    assert_eq!(ui.read(|f| f.config().nu_font_size), 13.);
-+    assert_eq!(ui.snapshot("nu-text-reset").label(), Some("13 pt"));
-+    ui.click("nu-text-reset");
-+    ui.click("ui-text-reset");
-+    assert_eq!(ui.read(|f| f.config().nu_font_size), 12.);
-+    assert_eq!(ui.read(|f| f.config().ui_scale), 1.0);
-+    assert_eq!(font(&mut ui), size, "the theme's font size comes back");
-+    ui.close_dialog();
-+    assert_eq!(row_height(&mut ui), height);
-+=======
-+    // Nushell text size has its own row; both reset from their labels.
-+    ui.press(&cmd(","));
+     // Nushell text size has its own row; both reset from their labels.
+     ui.press(&cmd(","));
 +    // At this size the row can start below the dialog's edge.
 +    ui.scroll("ui-text-bigger", point(px(0.), px(-60.)));
-+    ui.click("nu-text-bigger");
-+    assert_eq!(ui.read(|f| f.config().nu_font_size), 13.);
-+    assert_eq!(ui.snapshot("nu-text-reset").label(), Some("13 pt"));
-+    ui.click("nu-text-reset");
-+    ui.click("ui-text-reset");
-+    assert_eq!(ui.read(|f| f.config().nu_font_size), 12.);
-+    assert_eq!(ui.read(|f| f.config().ui_scale), 1.0);
-+    assert_eq!(font(&mut ui), size, "the theme's font size comes back");
-+    ui.close_dialog();
-+    assert_eq!(row_height(&mut ui), height);
-+>>>>>>> theirs
- }
- 
- #[gpui_kit::test]
-@@ -4501,6 +4535,7 @@ fn the_files_get_the_keyboard_when_a_dialog_gives_it_back_to_a_filter_bar_that_w
-     let filtered = atlas_folders(&fx);
-     ui.update(|f, _, cx| f.add_smart_folder(filtered, cx));
- 
-+<<<<<<< ours
-     // A dialog gives the keyboard back to what had it when it opened: here
-     // the Smart Folder's filter field. Return goes to the folder first, which
-     // ends the search, and the bar goes with it.
-@@ -4515,6 +4550,33 @@ fn the_files_get_the_keyboard_when_a_dialog_gives_it_back_to_a_filter_bar_that_w
-     assert!(ui.files_focused());
-     ui.press("down");
-     assert_eq!(ui.selected(), ["Budget.csv"]);
-+||||||| base
-+    // A switch that shapes the index rebuilds it; searching still works.
-+    ui.click("follow-symlinks");
-+    assert!(search(&ui).follow_symlinks);
-+    assert!(engine.wait_ready(std::time::Duration::from_secs(20)));
-+    ui.settle();
-+    assert!(
-+        engine.search_settings().follow_symlinks,
-+        "the engine has it"
-+    );
-+    ui.click("git-recency");
-+    assert!(!search(&ui).git_recency);
-+=======
-+    // A switch that shapes the index rebuilds it; searching still works.
-+    ui.click("follow-symlinks");
-+    assert!(search(&ui).follow_symlinks);
-+    assert!(engine.wait_ready(std::time::Duration::from_secs(20)));
-+    ui.settle();
-+    assert!(
-+        engine.search_settings().follow_symlinks,
-+        "the engine has it"
-+    );
-+    ui.click("git-recency");
-+    assert!(!search(&ui).git_recency);
+     ui.click("nu-text-bigger");
+     assert_eq!(ui.read(|f| f.config().nu_font_size), 13.);
+     assert_eq!(ui.snapshot("nu-text-reset").label(), Some("13 pt"));
+@@ -3289,6 +3290,8 @@ fn settings_search_engine(cx: &mut TestAppContext) {
+     );
+     ui.click("git-recency");
+     assert!(!search(&ui).git_recency);
 +    ui.click("save-index");
 +    assert!(!search(&ui).save_index);
-+>>>>>>> theirs
+     ui.click("typos");
+     assert!(!search(&ui).typos);
  
-     // The same when the window is sent somewhere else, as by `fff gui`,
-     // with any other dialog open over that field.
 diff --git a/tests/file_ops.rs b/tests/file_ops.rs
 index 7f03767..584a55d 100644
 --- a/tests/file_ops.rs
@@ -12329,6 +12156,31 @@ index 7f03767..584a55d 100644
  #[gpui_kit::test]
  fn get_info_shows_details_and_changes_permissions(cx: &mut TestAppContext) {
      let fx = Fixture::new("info");
+diff --git a/tests/finder.rs b/tests/finder.rs
+index c431030..d8f2f54 100644
+--- a/tests/finder.rs
++++ b/tests/finder.rs
+@@ -2400,12 +2400,14 @@ fn a_window_opened_with_here_shows_nothing_from_outside_its_folder(cx: &mut Test
+     // only in its folder before that first search has answered.
+     let open = |ui: &mut Ui, words: &str| -> Vec<String> {
+         let start = Location::Folder(ui.dir.join("Projects"));
+-        let finder = ui.cx.update(|cx| {
+-            let (_, finder) =
+-                fffinder::open_window(start, Some(words.into()), None, cx).expect("a window");
+-            finder.update(cx, |f, cx| f.search_here(cx));
+-            finder
+-        });
++        let opening = ui
++            .cx
++            .update(|cx| fffinder::open_window_here(start, Some(words.into()), None, cx));
++        let (_, finder) = ui
++            .cx
++            .foreground_executor()
++            .block_test(opening)
++            .expect("a window");
+         ui.settle();
+         finder.read_with(ui.cx, |f, _| {
+             assert_eq!(f.search_scope(), SearchScope::Folder);
 diff --git a/tests/settings_file.rs b/tests/settings_file.rs
 index 0aed38e..415d0c1 100644
 --- a/tests/settings_file.rs

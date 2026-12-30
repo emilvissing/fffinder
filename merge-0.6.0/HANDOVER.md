@@ -1,6 +1,6 @@
 # Handover: where the work stands
 
-Written on 30 Dec 2026, about 20:15 UTC, so that the work can be picked up from another machine or another session.
+Written on 30 Dec 2026 and last updated at 20:22 UTC, so that the work can be picked up from another machine or another session.
 It is updated as the merge goes on; the time above says how old it is.
 
 ## The fork (emilvissing/fffinder)
@@ -24,18 +24,18 @@ fff-search 0.12.1, GPUI Kit 1.1 with renamed crates, a shortened README and two 
 | --- | --- |
 | Manifests, `Cargo.lock`, `crates/fffinder-core` | Done. 215 tests in the crate, 214 pass and one fails only as root. Report: `reports/engine.md`. |
 | `CHANGELOG.md`, `README.md`, `docs/` | Done. Report: `reports/docs.md`. |
-| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | Being done when this was written. Two of the six conflicted files resolved; nothing compiled yet. |
+| `src/`, `tests/`, `examples/`, the port to GPUI Kit 1.1, the merge commit | All conflicts resolved and the whole workspace compiles. The merge commit exists in the cloud container (not pushed, not yet verified); the whole suite is being run on it and failures are being worked through. |
 | Review of the merge by two independent readers, fixes | Not started. |
 | Final checks (the whole suite, the `term` feature, Nushell scripts, Windows and macOS compile check), push | Not started. |
 
-Until the merge commit exists, the work is uncommitted in the cloud container. `wip/merge-in-progress.patch` is a
-snapshot of it against `search-ui-polish` (`5d53524`); its date is this file's commit. To put it into a clone:
+Until the merge is pushed, it is only in the cloud container. `wip/merge-in-progress.patch` is a snapshot of it
+against `search-ui-polish` (`5d53524`); its date is this file's commit. To put it into a clone:
 
     git checkout search-ui-polish            # at 5d53524
     git merge -s ours --no-commit main       # records main as the second parent and changes nothing
     git apply --index merge-0.6.0/wip/merge-in-progress.patch
 
-Files that still have conflict markers in the snapshot are the ones not yet resolved (`grep -l '^<<<<<<<' -r src tests`).
+The snapshot has no conflict markers any more; tests may still fail on it.
 Once the merge is on `search-ui-polish`, the patch is removed and none of this is needed.
 
 Read before working on it: `BRIEF.md` (the rules every agent followed, and the places where the two sides meet),
