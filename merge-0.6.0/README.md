@@ -5,6 +5,7 @@ Working notes of the merge of `main` (404db16, release 0.6.0) into `search-ui-po
 
 | Path | What it is |
 | --- | --- |
+| `HANDOVER.md` | Where everything stands, for picking the work up on another machine or in another session. Start here. |
 | `BRIEF.md` | The shared brief every agent of the merge read: the two sides, the rules, where they meet. |
 | `baselines.md` | What each parent passes by itself in the container, and the list of tests the merged tree must run. |
 | `tests-expected.txt` | Those test names, one a line. |

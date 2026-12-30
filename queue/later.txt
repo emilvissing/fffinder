@@ -1,4 +1,5 @@
 # Beyond the cut-off of 20 Nov: saved for later, highest value first. The first two were parked last, at the owner's request.
+index-rules-per-location  # 5 L  asked for by the owner on 30 Dec 2026; to be done after the merge of release 0.6.0
 fix-wording-after-later-changes  # 3 S  parked at 06:25 UTC, 20 Nov, at the owner's request (a fix-up from the whole-branch review)
 fix-folder-search-own-name-pool  # 3 M  parked at 06:25 UTC, 20 Nov, at the owner's request (a fix-up from the whole-branch review)
 column-row-menu-wrong-item  # 5 S  parked at 04:10 UTC, 20 Nov, at the owner's request

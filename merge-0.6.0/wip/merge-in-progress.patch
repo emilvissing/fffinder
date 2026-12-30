@@ -10707,28 +10707,32 @@ index a3742f1..839778e 100644
  fn judge(tries: impl IntoIterator<Item = std::io::Result<()>>) -> Access {
      let mut granted = false;
 diff --git a/src/finder/dialogs.rs b/src/finder/dialogs.rs
-index 564d721..f466285 100644
+index 564d721..ae527c5 100644
 --- a/src/finder/dialogs.rs
 +++ b/src/finder/dialogs.rs
-@@ -75,7 +75,17 @@ fn search_engine_controls(
+@@ -44,7 +44,7 @@ fn search_engine_controls(
+ ) -> impl IntoElement {
+     let search = finder.config.search.clone();
+     type Field = fn(&mut fffinder_core::SearchSettings) -> &mut bool;
+-    let switches: [(&'static str, &'static str, bool, Field); 6] = [
++    let switches: [(&'static str, &'static str, bool, Field); 7] = [
+         (
+             "follow-symlinks",
+             "Follow symbolic links",
+@@ -75,6 +75,12 @@ fn search_engine_controls(
              search.preload_files,
              |s| &mut s.preload_files,
          ),
-+<<<<<<< ours
-         ("typos", "Allow typos", search.typos, |s| &mut s.typos),
-+||||||| base
-+=======
 +        (
 +            "save-index",
 +            "Save indexes on disk",
 +            search.save_index,
 +            |s| &mut s.save_index,
 +        ),
-+>>>>>>> theirs
+         ("typos", "Allow typos", search.typos, |s| &mut s.typos),
      ];
      let case = match search.case {
-         SearchCase::Smart => 0,
-@@ -481,7 +491,7 @@ impl Finder {
+@@ -481,7 +487,7 @@ impl Finder {
                              div()
                                  .text_size(ui(12.))
                                  .text_color(muted)
@@ -10927,7 +10931,7 @@ index c09315c..d7c54a8 100644
                  })
                  .await;
 diff --git a/src/finder/quick_look.rs b/src/finder/quick_look.rs
-index c9aa8b8..09bacfb 100644
+index c9aa8b8..87f2d2e 100644
 --- a/src/finder/quick_look.rs
 +++ b/src/finder/quick_look.rs
 @@ -240,8 +240,15 @@ impl Finder {
@@ -10948,7 +10952,7 @@ index c9aa8b8..09bacfb 100644
          if self.quick_look_open {
              self.quick_look_closed();
              return;
-@@ -270,21 +277,35 @@ impl Finder {
+@@ -270,34 +277,43 @@ impl Finder {
          options.app_owns_titlebar_drag = false;
          let (finder, finder_window) = (cx.entity(), window.window_handle());
          self.quick_look_open = true;
@@ -10987,36 +10991,31 @@ index c9aa8b8..09bacfb 100644
 +                            this.quick_look_window = None;
 +                            this.quick_look_closed();
 +                            this.forget_pdf_surface(Surface::QuickLook);
++                            // Presses in that window weren't heard of in this
++                            // one, the one that closed it among them.
++                            this.forget_presses();
 +                            cx.notify();
 +                        })
 +                        .detach();
 +                    }
 +                    Err(err) => {
                          this.quick_look_closed();
-+<<<<<<< ours
-                         this.forget_pdf_surface(Surface::QuickLook);
-                         // Presses in that window weren't heard of in this
-                         // one, the one that closed it among them.
-@@ -296,8 +317,23 @@ impl Finder {
-                 Err(err) => {
-                     this.quick_look_closed();
-                     log::error!("opening Quick Look: {err}");
-+||||||| base
-+                        this.forget_pdf_surface(Surface::QuickLook);
-+                        cx.notify();
-+                    })
-+                    .detach();
+-                        this.forget_pdf_surface(Surface::QuickLook);
+-                        // Presses in that window weren't heard of in this
+-                        // one, the one that closed it among them.
+-                        this.forget_presses();
+-                        cx.notify();
+-                    })
+-                    .detach();
+-                }
+-                Err(err) => {
+-                    this.quick_look_closed();
+-                    log::error!("opening Quick Look: {err}");
++                        log::error!("opening Quick Look: {err}");
++                    }
                  }
 -            });
 -        });
-+                Err(err) => {
-+                    this.quick_look_closed();
-+                    log::error!("opening Quick Look: {err}");
-+=======
-+                        log::error!("opening Quick Look: {err}");
-+                    }
-+>>>>>>> theirs
-+                }
 +            })
 +            .ok();
 +        })

@@ -34,7 +34,8 @@
 # * Rust 1.100.0, next to the container's default 1.97.0 (which is left alone).
 #   gpui-pre-macos 0.3.10 calls Option::map_or_default, which 1.97.0 rejects as
 #   unstable, so the macOS target cannot be checked with the default toolchain.
-#   1.100.0 was the latest stable when this was written, which is also what CI
+#   1.101.0 is the latest stable as of the merge of release 0.6.0 (the default was
+#   1.100.0 before), which is also what CI
 #   installs (dtolnay/rust-toolchain@stable). Its clippy knows lints 1.97.0 does
 #   not, so a failure here can be one the Linux lanes do not see; CI would.
 #   Installed by this script if it is missing: `rustup toolchain install 1.100.0`
@@ -84,7 +85,7 @@ repo=/home/user/fffinder
 wt=/home/user/fast/xcheck
 logs=$wt/target/xcheck-logs
 tools=$wt/target/xcheck-tools
-toolchain=${XCHECK_TOOLCHAIN:-1.100.0}
+toolchain=${XCHECK_TOOLCHAIN:-1.101.0}
 zig_version=0.17.1          # only its macOS libc headers are used
 min_free_gb=${XCHECK_MIN_FREE_GB:-9}
 want=${XCHECK_TARGETS:-windows macos}
@@ -269,10 +270,14 @@ EOF
     # OUT_DIR for each rustc it starts.
     cat > "$tools/bin/rustc-standin" <<'EOF'
 #!/usr/bin/env bash
-if [ "${CARGO_PKG_NAME:-}" = gpui-pre-apple ] && [ -n "${OUT_DIR:-}" ] && [ -d "$OUT_DIR" ] \
-  && [ ! -e "$OUT_DIR/stitched_shaders.metal" ]; then
-  : > "$OUT_DIR/stitched_shaders.metal"
-fi
+# GPUI's crates were renamed between its releases (gpui-pre-apple, then
+# gpui_platform_apple and gpui-fast-apple), so any of its crates gets the file.
+case "${CARGO_PKG_NAME:-}" in
+  gpui*)
+    if [ -n "${OUT_DIR:-}" ] && [ -d "$OUT_DIR" ] && [ ! -e "$OUT_DIR/stitched_shaders.metal" ]; then
+      : > "$OUT_DIR/stitched_shaders.metal"
+    fi ;;
+esac
 exec "$@"
 EOF
     chmod +x "$tools/bin/cc-$mac" "$tools/bin/rustc-standin"
