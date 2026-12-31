@@ -1224,6 +1224,66 @@ fn what_is_trashed_inside_an_open_folder_leaves_the_list_at_once(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn an_open_folder_put_back_at_once_shows_its_items(cx: &mut TestAppContext) {
+    let fx = Fixture::new("trash-open-folder-undo");
+    std::fs::write(fx.path("Projects/second.txt"), "second").unwrap();
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    ui.click(item_id("disclosure", &fx.path("Projects")));
+    let open = [
+        "Budget.csv",
+        "notes.txt",
+        "Projects",
+        "atlas",
+        "second.txt",
+        "Roadmap.md",
+    ];
+    assert_eq!(ui.names(), open);
+
+    // Undo comes before the window has looked at the disk again.
+    ui.select("Projects");
+    ui.press(&cmd("backspace"));
+    assert!(!fx.path("Projects").exists());
+    assert_eq!(ui.names(), ["Budget.csv", "notes.txt", "Roadmap.md"]);
+    ui.press(&cmd("z"));
+    assert!(fx.path("Projects/atlas").is_dir());
+    assert_eq!(ui.names(), open, "the folder is back, open, with its items");
+    assert_eq!(ui.selected(), ["Projects"]);
+    ui.look_for_changes(2);
+    assert_eq!(ui.names(), open);
+
+    // The same for a folder open inside the one that left, and for Redo.
+    ui.click(item_id("disclosure", &fx.path("Projects/atlas")));
+    let open_inside = [
+        "Budget.csv",
+        "notes.txt",
+        "Projects",
+        "atlas",
+        "Project Atlas.txt",
+        "second.txt",
+        "Roadmap.md",
+    ];
+    assert_eq!(ui.names(), open_inside);
+    ui.press(&cmd("shift-z"));
+    assert_eq!(ui.names(), ["Budget.csv", "notes.txt", "Roadmap.md"]);
+    ui.press(&cmd("z"));
+    assert_eq!(ui.names(), open_inside);
+    ui.look_for_changes(2);
+    assert_eq!(ui.names(), open_inside);
+
+    // What is trashed inside it still leaves at once, and stays out.
+    ui.select("second.txt");
+    ui.press(&cmd("backspace"));
+    let without: Vec<&str> = open_inside
+        .into_iter()
+        .filter(|name| *name != "second.txt")
+        .collect();
+    assert_eq!(ui.names(), without);
+    ui.look_for_changes(2);
+    assert_eq!(ui.names(), without);
+}
+
+#[gpui_kit::test]
 fn what_one_tab_trashes_leaves_another_tabs_search(cx: &mut TestAppContext) {
     let fx = Fixture::new("trash-other-tab");
     let mut ui = Ui::open_with(

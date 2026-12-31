@@ -250,7 +250,7 @@ Thumbnails cover images, PDFs, videos, and documents, on every system (see [Thum
 
 ### The list view
 
-**Folders open in place.** In a folder, each subfolder has a disclosure triangle. Click it, or select the folder and press Right, to show what's inside, indented below it; Left closes it again. Left on an item inside an open folder selects that folder. Open folders can be opened further, every level is sorted the same way, and they all close when you go to another folder. Search results, Recents, and the Trash are flat lists.
+**Folders open in place.** In a folder, each subfolder has a disclosure triangle. Click it, or select the folder and press Right, to show what's inside, indented below it; Left closes it again. Left on an item inside an open folder selects that folder. Open folders can be opened further, every level is sorted the same way, and they all close when you go to another folder. An open folder that goes to the Trash and comes back, by Undo or Put Back, is open again with its items. Search results, Recents, and the Trash are flat lists.
 
 **Columns.** Right-click the header to choose the columns after Name:
 

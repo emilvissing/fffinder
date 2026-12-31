@@ -530,8 +530,12 @@ impl Finder {
         self.listing.retain(|entry| stays(&entry.path));
         self.results.retain(|row| stays(&row.entry.path));
         // Folders open in place in the list keep their own items.
-        for folder in self.children.values_mut() {
-            folder.entries.retain(|entry| stays(&entry.path));
+        for (dir, folder) in &mut self.children {
+            match stays(dir) {
+                true => folder.entries.retain(|entry| stays(&entry.path)),
+                // Its items are read again if it comes back.
+                false => folder.stamp = None,
+            }
         }
         self.rebuild_rows(cx);
         self.select_paths(select, cx);
