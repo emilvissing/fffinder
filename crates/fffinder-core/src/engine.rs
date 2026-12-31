@@ -12,11 +12,11 @@ use crate::listing::{self, SortKey, SortOrder};
 use crate::saved_index::{Key, SavedIndexes};
 use fff_search::file_picker::FilePicker;
 use fff_search::{
-    Casing, Constraint, DirItem, DirSearchConfig, FFFMode, FilePickerOptions, FrecencyTracker,
-    FuzzyQuery, FuzzySearchOptions, GitRecencyConfig, GrepConfig, GrepMode, GrepSearchOptions,
-    MixedItemRef, PaginationArgs, ParserConfig, QueryParser, QueryTracker, Score, SearchResult,
-    SharedFilePicker, SharedFrecency, SharedQueryTracker, WatchEvent, WatchEventKind, WatchId,
-    WatchOptions,
+    Casing, Constraint, DirItem, DirSearchConfig, FFFMode, FilePickerIgnoreOptions,
+    FilePickerOptions, FrecencyTracker, FuzzyQuery, FuzzySearchOptions, GitRecencyConfig,
+    GrepConfig, GrepMode, GrepSearchOptions, MixedItemRef, PaginationArgs, ParserConfig,
+    QueryParser, QueryTracker, Score, SearchResult, SharedFilePicker, SharedFrecency,
+    SharedQueryTracker, WatchEvent, WatchEventKind, WatchId, WatchOptions,
 };
 use icu_normalizer::properties::{
     CanonicalCombiningClassMapBorrowed, CanonicalCompositionBorrowed,
@@ -85,12 +85,7 @@ impl RootIndex {
         settings: &SearchSettings,
     ) -> anyhow::Result<RootIndex> {
         let picker = SharedFilePicker::default();
-        FilePicker::new_with_shared_state(
-            picker.clone(),
-            frecency.clone(),
-            picker_options(path, watch, settings),
-        )
-        .map_err(|e| anyhow::anyhow!("cannot index {}: {e}", path.display()))?;
+        Self::index(&picker, path, frecency, watch, settings)?;
         Ok(RootIndex {
             path: path.to_path_buf(),
             canonical: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
@@ -99,6 +94,38 @@ impl RootIndex {
             watches: Arc::default(),
             followed: Arc::default(),
         })
+    }
+
+    /// Have `picker` index `path` from nothing, by the rules for where `path`
+    /// is now ([`ignore_options`]). A picker that has an index gets the new
+    /// one in its place and keeps its watch subscriptions.
+    fn index(
+        picker: &SharedFilePicker,
+        path: &Path,
+        frecency: &SharedFrecency,
+        watch: bool,
+        settings: &SearchSettings,
+    ) -> anyhow::Result<()> {
+        FilePicker::new_with_shared_state_and_ignore_options(
+            picker.clone(),
+            frecency.clone(),
+            picker_options(path, watch, settings),
+            ignore_options(path),
+        )
+        .map_err(|e| anyhow::anyhow!("cannot index {}: {e}", path.display()))
+    }
+
+    /// Whether the index was started with the rules for where its root is
+    /// now. They differ once the root has come into a git repository, or out
+    /// of one, since then.
+    fn rules_fit(&self) -> bool {
+        let guard = self.picker.read().ok();
+        let started_with = guard
+            .as_ref()
+            .and_then(|g| g.as_ref())
+            .map(|picker| picker.ignore_options().extra_ignore.clone());
+        drop(guard);
+        started_with.is_none_or(|rules| rules == ignore_options(&self.path).extra_ignore)
     }
 
     /// In the background, open the index `files` holds for this root until
@@ -314,6 +341,110 @@ fn picker_options(path: &Path, watch: bool, settings: &SearchSettings) -> FilePi
         enable_home_dir_scanning: true,
         ..Default::default()
     }
+}
+
+/// The folders fff-search leaves out of an index that is in no git
+/// repository, as it names them: a copy made by hand of its private list
+/// (`IGNORED_DIRS` in its `src/ignore.rs`), which differs by system. Two
+/// tests watch the copy, `an_index_outside_git_skips_every_listed_folder_at_any_depth`
+/// and `fff_search_alone_skips_every_listed_folder_at_the_top_of_an_index_only`,
+/// and `docs/manual.md` prints it under "What the index skips".
+const SKIPPED_FOLDERS: &[&str] = &[
+    "node_modules",
+    "__pycache__",
+    "venv",
+    ".venv",
+    "target/debug",
+    "target/release",
+    "target/rust-analyzer",
+    "target/criterion",
+    "go/pkg/mod",
+    ".cargo/registry",
+    ".rustup/toolchains",
+    ".gradle/caches",
+    ".m2/repository",
+    ".npm/_cacache",
+    ".pub-cache",
+    #[cfg(not(target_os = "windows"))]
+    ".local/state",
+    #[cfg(target_os = "macos")]
+    "Library/Application Support",
+    #[cfg(target_os = "macos")]
+    "Library/Caches",
+    #[cfg(target_os = "macos")]
+    "Library/Containers",
+    #[cfg(target_os = "macos")]
+    "Library/Group Containers",
+    #[cfg(target_os = "macos")]
+    "Library/pnpm",
+    #[cfg(target_os = "macos")]
+    "Library/Metadata",
+    #[cfg(target_os = "macos")]
+    "Library/Developer/CoreSimulator",
+    #[cfg(target_os = "macos")]
+    "Library/Android",
+    #[cfg(target_os = "macos")]
+    "Library/Logs",
+    #[cfg(target_os = "macos")]
+    "Library/Daemon Containers",
+    #[cfg(target_os = "macos")]
+    "Library/Trial",
+    #[cfg(target_os = "macos")]
+    "Library/Preferences",
+    #[cfg(target_os = "macos")]
+    "Library/Messages",
+    #[cfg(target_os = "macos")]
+    "Library/IdentityServices",
+    #[cfg(target_os = "windows")]
+    "bin/Debug",
+    #[cfg(target_os = "windows")]
+    "bin/Release",
+    #[cfg(target_os = "windows")]
+    "Program Files",
+    #[cfg(target_os = "windows")]
+    "Program Files (x86)",
+    #[cfg(target_os = "windows")]
+    "AppData/Local",
+    #[cfg(target_os = "windows")]
+    "AppData/Roaming",
+];
+
+/// What fff-search is told to leave out of the index of `path`, on top of
+/// what it leaves out itself.
+///
+/// Its walker reads a listed folder whose name has a slash (`target/debug`)
+/// as a path from the top of the index and skips it there only, so each of
+/// those gets a rule that skips it wherever it is. The rule ends as
+/// fff-search's own does, without a slash: one that asked for a folder would
+/// pass over a link to one, which an index that follows links goes into.
+/// One under a dot name needs none: outside git, hidden folders are skipped
+/// before any rule is asked.
+/// Inside a git repository fff-search skips no folder by name, and a rule
+/// would, so an index there gets none. With any rule set, fff-search's
+/// watcher also walks a folder that arrives from the top of the index, which
+/// is what makes it take in what a scan of the folder would.
+fn ignore_options(path: &Path) -> FilePickerIgnoreOptions {
+    if in_repository(path) {
+        return FilePickerIgnoreOptions::default();
+    }
+    let rules: Vec<String> = SKIPPED_FOLDERS
+        .iter()
+        .filter(|folder| folder.contains('/') && !folder.starts_with('.'))
+        .map(|folder| format!("**/{folder}"))
+        .collect();
+    FilePickerIgnoreOptions {
+        extra_ignore: Arc::from(rules),
+        ..Default::default()
+    }
+}
+
+/// Whether fff-search takes `path` to be in a git repository: at its top or
+/// in a folder of its working tree. This asks what each of its scans asks,
+/// so the two agree until a repository is made or removed there. From then
+/// on they differ until the index is started again, which a launch does and
+/// [`Engine::rescan`].
+fn in_repository(path: &Path) -> bool {
+    fff_search::git::backend_info(path).1.is_some()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1022,11 +1153,23 @@ impl Engine {
         })
     }
 
-    /// Rescan every root (for example after permissions changed).
+    /// Rescan every root (for example after permissions changed). A root
+    /// that has come into a git repository, or out of one, since its index
+    /// was started is indexed from nothing: fff-search finds that out in a
+    /// rescan, but keeps the rules the index was started with, which are
+    /// those of the other case.
     pub fn rescan(&self) {
+        let settings = self.search_settings();
         for root in &self.read_indexes().roots {
-            if let Err(err) = root.picker.trigger_full_rescan_async(&self.frecency) {
-                log::warn!("rescan {}: {err}", root.path.display());
+            let (index, path) = (&root.picker, &root.path);
+            let rescanned = match root.rules_fit() {
+                true => index
+                    .trigger_full_rescan_async(&self.frecency)
+                    .map_err(|e| anyhow::anyhow!("rescan {}: {e}", path.display())),
+                false => RootIndex::index(index, path, &self.frecency, self.watch, &settings),
+            };
+            if let Err(err) = rescanned {
+                log::warn!("{err}");
             }
         }
         // Counted once the scans are under way, so a search made on seeing
@@ -4387,10 +4530,11 @@ fn index_spelling(
     let looks_inside = roots.iter().find_map(|r| scope.strip_prefix(&r.path).ok());
     if follows_links && let Some(rest) = looks_inside {
         // An index that follows links has a linked folder under the link's
-        // name as well, and that is then the name to search it by. Under a
-        // `..` it has nothing, and a path that is the folder's own but for
-        // its letter case, or for the way it spells a letter with an accent,
-        // doesn't lead through a link.
+        // name, unless its walk came to another name of the folder first,
+        // and that is then the name to search it by. Under a `..` it has
+        // nothing, and a path that is the folder's own but for its letter
+        // case, or for the way it spells a letter with an accent, doesn't
+        // lead through a link.
         let climbs = rest
             .components()
             .any(|part| part == std::path::Component::ParentDir);
@@ -5760,8 +5904,178 @@ mod tests {
         Ok(())
     }
 
+    /// A file in each of `folders`, in a folder below it, and in the same
+    /// two places under `a/b`, with a file beside each folder that has a
+    /// folder of its own above it (`target/mark.txt` beside `target/debug`).
+    /// Returns the files beside, sorted: those no rule for the folder skips.
+    fn listed_folder_files(dir: &Path, folders: &[&str]) -> std::io::Result<Vec<String>> {
+        let mut beside = vec!["a/b/mark.txt".to_string(), "mark.txt".to_string()];
+        let mut inside = Vec::new();
+        for folder in folders {
+            for top in ["", "a/b/"] {
+                inside.push(format!("{top}{folder}/mark.txt"));
+                inside.push(format!("{top}{folder}/deeper/mark.txt"));
+                // Nothing is held beside a folder that is under a hidden one.
+                if let Some((above, _)) = folder.rsplit_once('/')
+                    && !folder.starts_with('.')
+                {
+                    beside.push(format!("{top}{above}/mark.txt"));
+                }
+            }
+        }
+        beside.sort();
+        beside.dedup();
+        let files: Vec<&str> = beside.iter().chain(&inside).map(String::as_str).collect();
+        make_files(dir, &files)?;
+        Ok(beside)
+    }
+
+    /// [`SKIPPED_FOLDERS`] is a copy of a list that fff-search keeps to
+    /// itself. This is what the copy promises of an index, for the folders of
+    /// the system the test runs on.
     #[test]
-    fn an_index_outside_git_holds_what_a_gitignore_there_excludes()
+    fn an_index_outside_git_skips_every_listed_folder_at_any_depth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("listed-folders")?;
+        let mut expected = listed_folder_files(&dir, SKIPPED_FOLDERS)?;
+        // A name in other capitals isn't the listed one, also on a disk that
+        // would open the folder by either.
+        let recased = [
+            "recased/Node_Modules/mark.js",
+            "recased/Target/Debug/mark.txt",
+        ];
+        make_files(&dir, &recased)?;
+        expected.extend(recased.map(String::from));
+        expected.sort();
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(paths, expected, "only what is beside the listed folders");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// The same folders with fff-search left to itself, to notice when its
+    /// list loses a name that the copy has, or when it starts to skip a name
+    /// with a slash below the top of an index, which [`ignore_options`] is
+    /// there for. A name it adds to its list goes unnoticed.
+    #[test]
+    fn fff_search_alone_skips_every_listed_folder_at_the_top_of_an_index_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("listed-folders-alone")?;
+        let mut expected = listed_folder_files(&dir, SKIPPED_FOLDERS)?;
+        for folder in SKIPPED_FOLDERS {
+            if folder.contains('/') && !folder.starts_with('.') {
+                expected.push(format!("a/b/{folder}/deeper/mark.txt"));
+                expected.push(format!("a/b/{folder}/mark.txt"));
+            }
+        }
+        expected.sort();
+        let picker = SharedFilePicker::default();
+        FilePicker::new_with_shared_state(
+            picker.clone(),
+            open_dbs(None).0,
+            picker_options(&dir, false, &SearchSettings::default()),
+        )?;
+        assert!(picker.wait_for_scan(Duration::from_secs(10)));
+        let guard = picker.read()?;
+        let index = guard.as_ref().ok_or("no index")?;
+        let mut paths: Vec<String> = index
+            .get_files()
+            .iter()
+            .filter(|file| !file.is_deleted())
+            .map(|file| file.relative_path(index))
+            .collect();
+        paths.sort();
+        assert!(!index.has_git_repo());
+        assert_eq!(paths, expected);
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// A rule for a listed folder skips what fff-search's own name for it
+    /// skips at the top of an index: the folder, and a link to a folder,
+    /// which an index that follows links would go into.
+    #[cfg(unix)]
+    #[test]
+    fn an_index_that_follows_links_skips_a_link_named_as_a_listed_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("listed-links")?;
+        let location = dir.join("location");
+        make_files(
+            &dir,
+            &[
+                "location/mark.txt",
+                "location/target/mark.txt",
+                "location/a/b/target/mark.txt",
+                "away/built/mark.txt",
+                "away/kept/mark.txt",
+            ],
+        )?;
+        let link = std::os::unix::fs::symlink;
+        link(dir.join("away/built"), location.join("target/debug"))?;
+        link(dir.join("away/built"), location.join("a/b/target/debug"))?;
+        link(dir.join("away/built"), location.join("a/node_modules"))?;
+        // A link by a name of no list, to tell that links are followed.
+        link(dir.join("away/kept"), location.join("a/kept"))?;
+        let engine = Engine::new(EngineOptions {
+            roots: vec![location.clone()],
+            app_dirs: Vec::new(),
+            db_dir: None,
+            watch: false,
+            search: SearchSettings {
+                follow_symlinks: true,
+                ..Default::default()
+            },
+        });
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(
+            held_by(&engine, &location)?,
+            [
+                "a/b/target/mark.txt",
+                "a/kept/mark.txt",
+                "mark.txt",
+                "target/mark.txt",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// fff-search's names for the listed folders don't ask for a folder, so
+    /// a file by one of them is left out as well, and by the rules for the
+    /// names with a slash that goes for every depth.
+    #[test]
+    fn an_index_outside_git_skips_a_file_named_as_a_listed_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("listed-files")?;
+        make_files(
+            &dir,
+            &[
+                "plain",
+                "venv",
+                "target/debug",
+                "target/plain",
+                "a/b/venv",
+                "a/b/target/debug",
+                "a/b/target/plain",
+            ],
+        )?;
+        let engine = engine_on(&dir, false)?;
+        let mut files: Vec<String> = engine
+            .list(false, None, 0)
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(&file.root).ok())
+            .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+            .collect();
+        files.sort();
+        assert_eq!(files, ["a/b/target/plain", "plain", "target/plain"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_outside_git_skips_what_a_gitignore_there_excludes()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = index_dir("stray-gitignore")?;
         make_files(
@@ -5781,14 +6095,8 @@ mod tests {
         assert!(!in_git);
         assert_eq!(
             paths,
-            [
-                "folder/mark-ignored.txt",
-                "folder/mark-inner.txt",
-                "folder/mark.txt",
-                "ignored/mark.txt",
-                "mark-ignored.txt",
-                "mark.txt",
-            ]
+            ["folder/mark.txt", "mark.txt"],
+            "a .gitignore counts where no repository is"
         );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
@@ -5889,8 +6197,61 @@ mod tests {
         Ok(())
     }
 
+    /// What an index is told to skip depends on whether it is in a
+    /// repository, which can change while it lives.
     #[test]
-    fn an_index_of_a_folder_in_a_repository_follows_the_gitignore_above_it()
+    fn a_rescan_follows_a_location_into_a_repository_and_out_of_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("becomes-repository")?;
+        let outside_git = ["a/b/target/mark.txt", "mark.txt"];
+        let in_git = [
+            ".mark.txt",
+            "a/b/target/debug/mark.txt",
+            "a/b/target/mark.txt",
+            "mark.txt",
+            "node_modules/mark.js",
+        ];
+        make_files(&dir, &in_git)?;
+        let engine = engine_on(&dir, true)?;
+        wait_until("the index is watched", || engine.follow_changes());
+        assert_eq!(held_by(&engine, &dir)?, outside_git);
+        let rescanned = |in_repository: bool| {
+            engine.rescan();
+            wait_until("the rescan ends", || {
+                let status = engine.status();
+                status
+                    .first()
+                    .is_some_and(|root| !root.scanning && root.git_repo == in_repository)
+            });
+            held_by(&engine, &dir)
+        };
+
+        git_init(&dir)?;
+        assert_eq!(rescanned(true)?, in_git);
+        // The index started in the first one's place is watched as that was,
+        // once its scan has ended, and reports to the engine as that did.
+        let watched = engine.read_indexes().roots[0].picker.clone();
+        assert!(watched.wait_for_watcher(Duration::from_secs(10)));
+        let (told, _) = engine.changes();
+        let new = "a/b/target/debug/mark-new.txt";
+        make_files(&dir, &[new])?;
+        wait_until("the watcher takes the file in", || {
+            held_by(&engine, &dir).is_ok_and(|paths| paths.iter().any(|path| path == new))
+        });
+        wait_until("the engine is told of it", || engine.changes().0 > told);
+        // Unchanged, the location is rescanned as it is.
+        let mut with_new = vec![new];
+        with_new.extend(in_git);
+        with_new.sort();
+        assert_eq!(rescanned(true)?, with_new);
+        std::fs::remove_dir_all(dir.join(".git"))?;
+        assert_eq!(rescanned(false)?, outside_git);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_of_a_folder_in_a_repository_does_not_follow_the_gitignore_above_it()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = index_dir("inside-repository")?;
         make_files(
@@ -5908,7 +6269,17 @@ mod tests {
         std::fs::write(dir.join(".gitignore"), "mark-ignored.txt\nbuild/\n")?;
         let (paths, in_git) = held(&dir.join("inside"))?;
         assert!(in_git, "a folder in a repository counts as git");
-        assert_eq!(paths, [".mark.txt", "mark.txt", "node_modules/mark.js"]);
+        assert_eq!(
+            paths,
+            [
+                ".mark.txt",
+                "build/mark.txt",
+                "mark-ignored.txt",
+                "mark.txt",
+                "node_modules/mark.js",
+            ],
+            "ignore files are read from the location down"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -5948,7 +6319,7 @@ mod tests {
     }
 
     #[test]
-    fn an_index_outside_git_follows_an_ignore_file_above_its_location()
+    fn an_index_outside_git_does_not_follow_an_ignore_file_above_its_location()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = index_dir("ignore-above")?;
         make_files(
@@ -5963,19 +6334,28 @@ mod tests {
         std::fs::write(dir.join(".ignore"), "mark-ignored.txt\nskipped/\n")?;
         let (paths, in_git) = held(&dir.join("inside"))?;
         assert!(!in_git);
-        assert_eq!(paths, ["mark.txt"]);
+        assert_eq!(
+            paths,
+            [
+                "folder/mark-ignored.txt",
+                "mark-ignored.txt",
+                "mark.txt",
+                "skipped/mark.txt",
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 
     #[test]
-    fn an_ignore_file_outside_git_brings_back_the_hidden_entries_it_names()
+    fn an_ignore_file_outside_git_brings_back_no_hidden_entry()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = index_dir("ignore-hidden")?;
         make_files(
             &dir,
             &[
                 "mark.txt",
+                "mark-ignored.txt",
                 ".mark.txt",
                 ".mark-other.txt",
                 ".kept/mark.txt",
@@ -5984,18 +6364,17 @@ mod tests {
                 "folder/.mark.txt",
             ],
         )?;
-        std::fs::write(dir.join(".ignore"), "!.mark.txt\n!.kept/\n")?;
+        std::fs::write(
+            dir.join(".ignore"),
+            "mark-ignored.txt\n!.mark.txt\n!.kept/\n",
+        )?;
         let (paths, in_git) = held(&dir)?;
         assert!(!in_git);
         assert_eq!(
             paths,
-            [
-                ".kept/mark.txt",
-                ".mark.txt",
-                "folder/.mark.txt",
-                "mark.txt"
-            ],
-            "a hidden file in a folder that came back is still skipped"
+            ["mark.txt"],
+            "the file is read, as the file it leaves out shows, and hidden \
+             entries are skipped before its `!` lines are asked"
         );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
@@ -8163,7 +8542,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_folder_given_through_a_link_is_searched_where_it_is() {
+    fn a_folder_given_through_a_link_is_searched_where_the_index_has_it() {
         let dir = std::env::temp_dir().join(format!("fff-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("root");
@@ -8192,8 +8571,8 @@ mod tests {
             assert!(engine.wait_ready(Duration::from_secs(10)));
             engine
         };
-        // The one file a search of `scope` finds, by name and by contents.
-        let found = |engine: &Engine, scope: &str| {
+        // The files a search of `scope` finds, by name and by contents.
+        let all_found = |engine: &Engine, scope: &str| {
             let scope = dir.join(scope);
             // A folder outside the root gets an index of its own first.
             assert!(engine.prepare(Some(&scope), Duration::from_secs(10)));
@@ -8212,6 +8591,11 @@ mod tests {
             let names: Vec<PathBuf> = by_name.hits.into_iter().map(|h| h.entry.path).collect();
             let lines: Vec<PathBuf> = by_contents.hits.into_iter().map(|h| h.path).collect();
             assert_eq!(names, lines);
+            names
+        };
+        // The one file it finds.
+        let found = |engine: &Engine, scope: &str| {
+            let names = all_found(engine, scope);
             assert_eq!(names.len(), 1, "{names:?}");
             names[0].clone()
         };
@@ -8231,20 +8615,30 @@ mod tests {
         // A link into the root from outside it leads to a folder in the root.
         assert_eq!(found(&engine, "into"), inside);
 
-        // An index that follows links has the folder under the link's name
-        // as well, which is then the name it is found by. A `..` is in no
-        // index.
+        // An index that follows links has a folder once, under the name its
+        // walk comes to first, and that is the one name a search finds it
+        // by. A link that leads out of the root is the only name of its
+        // folder there.
         let engine = index(true);
-        let inside = found(&engine, "root/inside");
-        assert!(inside.ends_with("root/inside/parser.rs"), "{inside:?}");
         let outside = found(&engine, "root/outside");
         assert!(
             outside.ends_with("root/outside/parser-far.rs"),
             "{outside:?}"
         );
-        let real = found(&engine, "root/inside/../lib");
-        assert!(real.ends_with("root/src/lib/parser.rs"), "{real:?}");
-        assert_eq!(found(&engine, "into"), real);
+        // The walk has always come to this link first, one folder down where
+        // the folder's own name is two, but fff-search's walker leaves open
+        // which of two names wins.
+        let by_link = all_found(&engine, "root/inside");
+        let by_name = all_found(&engine, "root/src/lib");
+        match (by_link.as_slice(), by_name.as_slice()) {
+            ([file], []) => assert!(file.ends_with("root/inside/parser.rs"), "{file:?}"),
+            ([], [file]) => assert!(file.ends_with("root/src/lib/parser.rs"), "{file:?}"),
+            _ => panic!("under one name only: {by_link:?} {by_name:?}"),
+        }
+        // A `..` is in no index, so it leads to the folder's own name, as
+        // the link from outside the root does.
+        assert_eq!(all_found(&engine, "root/inside/../lib"), by_name);
+        assert_eq!(all_found(&engine, "into"), by_name);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

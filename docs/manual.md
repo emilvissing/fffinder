@@ -313,7 +313,7 @@ Name sorting is natural, so `file2` comes before `file10`. Date Modified, Date C
 
 The folder sort is saved. A search has its own sort, which starts at Relevance and isn't saved. When a search finds more than it lists (the `+` in the status bar), sorting it by anything else searches again and lists the first of every match in that order: by Size the largest of them all, not the largest of the ones that were listed. Unquoted words match loosely, so a search with them is sorted among the items that have every word in their name, and only when the list is made up of such items and more of them match than fit. A list with anything else in it stays the best matches, in the new order, and isn't searched again: the names with the words don't fill it, or it has a file you opened from this search before, which ranks first wherever the words are in its path. So does the list for a word with a line suffix, as in `main.rs:42`, and for a folder name typed alone, as in `src/`. A sort looks at up to 20,000 matches in each search location, and at up to 2,000 more that match as well as the last of those. What has to be read from the disk for it, Date Created, Date Last Opened, and a folder's Date Modified, is read for the 5,000 best-ranked. A contents search sorts only the files it lists.
 
-**Show Hidden Files** (Cmd+Shift+.) shows dot files and other hidden items in folders. It is also in the empty-space menu and the View menu, and in Settings. Searches find hidden files only when the search location is itself a git repository, because that is what fff-search indexes. See [What the index skips](#what-the-index-skips).
+**Show Hidden Files** (Cmd+Shift+.) shows dot files and other hidden items in folders. It is also in the empty-space menu and the View menu, and in Settings. Searches find hidden files only when the search location is in a git repository, because that is what fff-search indexes. See [What the index skips](#what-the-index-skips).
 
 ## Groups
 
@@ -391,13 +391,40 @@ fffinder saves the index of each search location on disk when its scan ends and 
 
 ### What the index skips
 
-fff-search decides what goes into the index, and no setting changes it:
+fff-search decides what goes into the index, and no setting changes it. What it skips depends on whether the search location is in a git repository, at its top or in any folder of it.
 
-- Hidden files and folders, unless the search location is itself a git repository. This keeps caches and configuration such as `~/.cache` out of a home folder index. Show Hidden Files also applies to search results, but it can't bring back files the index left out.
-- Files a repository's `.gitignore` excludes.
-- Outside git repositories, build and cache folders such as `node_modules`, `target/debug`, `.cargo/registry`, and, on macOS, `~/Library/Caches` and `~/Library/Application Support`.
+In a search location that is in no git repository, the index skips:
 
-A folder outside every search location gets its own temporary index when you search it, so a git repository searched that way includes its hidden files.
+- Hidden files and folders, which are those whose name starts with a dot, wherever they are. This keeps caches and configuration such as `~/.cache` out of a home folder index. Show Hidden Files also applies to search results, but it can't bring back files the index left out.
+- The build and cache folders in the table below, wherever they are in the location: `target/debug` in every project, and each user's `Library/Caches` when the location is `/Users` or the whole disk. The rest of `target` and of `Library` is indexed. A name counts only as it is written here, capitals included. A file by one of these names is skipped as the folder is, and with **Follow symbolic links** on so is a link by one of them.
+- What a `.gitignore` or a `.ignore` file excludes, from the folder the file is in down. The location needn't be a repository for a `.gitignore` to count.
+
+| System | Folders skipped outside git repositories |
+| --- | --- |
+| Every system | `node_modules`, `__pycache__`, `venv`, `target/debug`, `target/release`, `target/rust-analyzer`, `target/criterion`, `go/pkg/mod` |
+| macOS | In `Library`: `Application Support`, `Caches`, `Containers`, `Group Containers`, `pnpm`, `Metadata`, `Developer/CoreSimulator`, `Android`, `Logs`, `Daemon Containers`, `Trial`, `Preferences`, `Messages`, `IdentityServices` |
+| Windows | `bin/Debug`, `bin/Release`, `Program Files`, `Program Files (x86)`, `AppData/Local`, `AppData/Roaming` |
+
+fff-search's list also names `.venv`, `.pub-cache`, `.cargo/registry`, `.rustup/toolchains`, `.gradle/caches`, `.m2/repository`, `.npm/_cacache`, and, except on Windows, `.local/state`. These are hidden, so they are skipped either way.
+
+A git repository inside such a location is indexed like the rest of it: its hidden files and the folders in the table are skipped, and so is what its `.gitignore` files exclude.
+
+In a search location that is in a git repository, hidden files and the folders in the table are indexed. The index skips the `.git` folder and what the `.gitignore` and `.ignore` files in the location exclude. When the location is the repository's top folder, it also skips what the repository's `.git/info/exclude` and your global git excludes file name.
+
+fffinder looks at whether a search location is in a git repository when it starts the location's index. When a location comes into a repository or out of one while fffinder runs, as after `git init`, **Rescan** in [Settings](#search-locations) indexes it again as what it is now, and so does the next launch.
+
+The ignore files that count are those in the search location. One in a folder above it doesn't, so when the location is a folder inside a repository, the `.gitignore` at the repository's top is not applied, and neither are the repository's `.git/info/exclude` and your global git excludes file.
+
+fffinder is now built on the second of fff-search's two walkers, zlob. Up to version 0.6.0, on the first, four things were different:
+
+- A `.gitignore` in a folder that is in no repository did nothing. It now excludes what it names, so a `~/.gitignore` applies to a home folder index.
+- A `.gitignore` or `.ignore` file in a folder above the search location was applied in it. Now it isn't.
+- A line that starts with `!` in a `.ignore` file could bring a hidden file or folder back into the index of a location outside git. Now nothing does there.
+- In a location outside git, a file that has the name of a folder in the table, such as a file named `venv`, was indexed. Now it is skipped as the folder is.
+
+On Windows, by fff-search's sources, there are two more: a file or folder that has the hidden attribute but no dot at the start of its name is indexed now, and **Follow symbolic links** no longer goes into linked folders or junctions. Nobody has tried either on Windows yet.
+
+A folder outside every search location gets its own temporary index when you search it, with the same rules, so a git repository searched that way includes its hidden files.
 
 ## Recents
 
@@ -1029,7 +1056,7 @@ These are fff-search's options. Each change applies and saves right away.
 
 | Control | What it does | Saved as |
 | --- | --- | --- |
-| Follow symbolic links | Index what symbolic links point to. | `search.follow_symlinks` |
+| Follow symbolic links | Index what symbolic links point to. A folder that is in a search location twice, under its own name and through a link, is indexed once, under the name fff-search comes to first: usually the one fewer folders down, and between two that are equally far down it can change from one scan to the next. **Search Only in "Folder name"** finds its files only when you opened the folder by that name. | `search.follow_symlinks` |
 | Watch folders for changes | Keep the indexes current while fffinder runs, and with them search results and Recents. Off, they update on Rescan, except that items fffinder moves to the Trash or deletes leave them at once, and items it puts back from the Trash return at once. | `search.watch` |
 | Rank recent git changes higher | In a git repository, files from the last 10 commits rank higher. | `search.git_recency` |
 | Index file contents | After scanning, index file contents so content searches skip non-matching files sooner. Uses more memory. | `search.content_index` |
@@ -1253,7 +1280,9 @@ The app, its bundle, and its packages are named fffinder, all lowercase: the pac
 
 ## Building
 
-You need Rust 1.95 or newer, Nushell 0.116 for the scripts, and each platform's build tools and libraries below.
+You need Rust 1.95 or newer, Nushell 0.116 for the scripts, Zig, and each platform's build tools and libraries below.
+
+Zig is there for fff-search, which fffinder builds with its zlob walker: its build stops with "Zig is not installed" unless a program named `zig` can be started. Nothing is compiled with it on the six targets fffinder is released for (macOS, Linux, and Windows, each on x86-64 and ARM64), since zlob comes as a prebuilt library for them, so any version will do; `brew install zig` is one way to get it. On another target zlob is compiled from its Zig sources, which takes Zig 0.17.1 or newer. No environment variable is needed. So far only the macOS build on Apple Silicon has been made this way.
 
 ### macOS
 

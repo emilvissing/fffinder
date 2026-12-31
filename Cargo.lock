@@ -2037,6 +2037,9 @@ name = "fff-query-parser"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6453abeb757571c45ccfd9c8e6d7d9d81aad9ddc5f24966fbe72c2d76da70f3"
+dependencies = [
+ "zlob",
+]
 
 [[package]]
 name = "fff-search"
@@ -2056,7 +2059,6 @@ dependencies = [
  "glidesort",
  "globset",
  "heed",
- "ignore",
  "libc",
  "memchr",
  "memmap2",
@@ -2078,6 +2080,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "zlob",
 ]
 
 [[package]]
@@ -10687,6 +10690,50 @@ name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
+
+[[package]]
+name = "zlob"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a3d9e43598a5baa6b70dd2461dff90e89e8b3c918cf8a95fb7513604099485e"
+dependencies = [
+ "bitflags 2.13.2",
+ "zlob-prebuilt-android",
+ "zlob-prebuilt-apple",
+ "zlob-prebuilt-bsd",
+ "zlob-prebuilt-linux",
+ "zlob-prebuilt-windows",
+]
+
+[[package]]
+name = "zlob-prebuilt-android"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d03fbef94e380ac3d190b1167bfe1e4282255436cf8f3b0fe6c29bdbba6c5391"
+
+[[package]]
+name = "zlob-prebuilt-apple"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5407664cf740b44ddc978bb9b6ddd5657e7e8b54a34d0e56004e3806b33be7c8"
+
+[[package]]
+name = "zlob-prebuilt-bsd"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e27e278cb8659057572d39f2e08bd3a350b985a20e52dc9a9e32aec4c5397e16"
+
+[[package]]
+name = "zlob-prebuilt-linux"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "417a1a033ceb00a43200e88e0e2bc7e4f66293a934db9475df83aa0b8821da87"
+
+[[package]]
+name = "zlob-prebuilt-windows"
+version = "1.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "137579a7a95bc36b21ffca7bbfabdbb7c51f38482c86993a54f33fb9a647e7fe"
 
 [[package]]
 name = "zmij"

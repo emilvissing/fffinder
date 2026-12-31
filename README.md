@@ -36,7 +36,7 @@ On macOS, give fffinder Full Disk Access in System Settings > Privacy & Security
 
 ### From source
 
-You need Rust 1.95, Nushell 0.116, and [your platform's build tools](docs/manual.md#building).
+You need Rust 1.95, Nushell 0.116, Zig, and [your platform's build tools](docs/manual.md#building).
 
 ```nu
 nu scripts/install.nu            # into ~/.cargo/bin; add --term for terminal mode
