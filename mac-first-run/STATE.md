@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 21:30 (the Mac's local time).
+Last updated: 30 Dec 2026, 21:40 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -55,10 +55,27 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
   - No test of fffinder looks at what an index holds, so "run the suite on zlob" alone shows little: pin today's
     index contents with tests first.
 
+- **The whole suite has run on the Mac, seven times** (30 Dec, 21:24 to 21:30), as CI runs it, with
+  `FFFINDER_BIN=/usr/bin/false` as the one precaution. Every run had 890 names: the 885 expected and the five
+  macOS-only tests, none missing. 888 pass in every run, the three that fail as root in the container among them.
+  The 24 `term` tests pass. Two tests fail, both upstream's own and both on upstream's `main` too:
+  - `nushell::tests::explores_nested_data_with_real_nu` fails every time, at `src/nushell.rs:975`: a CSV's `42`
+    comes back as the string `"42"`. Nushell 0.118 no longer turns CSV fields into numbers unless `from csv` is
+    given `--infer` (its own help text says so); CI pins 0.116. So this is the Nushell version, not macOS. What a
+    user of nu 0.118 sees: in Quick Look's explore view a number in a CSV is described as a string.
+  - `watch_streams_changes_as_json_lines` (tests/server.rs:411) fails in 5 of 7 full runs, and in 23 of 24 runs of
+    its test binary by itself. It asks `/v1/watch` for one event, writes `fresh.txt`, and expects that event to be
+    about `fresh.txt`; on this Mac the first event is `modified` for one of the fixture's own files (`notes.txt`,
+    `Roadmap.md`, `Project Atlas.txt`), written moments before the watcher started. Upstream's CI passes it on
+    GitHub's macOS runner.
+  A snapshot of the owner's real fffinder settings, Trash, clipboard, running apps and home folder taken before the
+  first run equals the one taken after it. No window showed and no fffinder process was left.
+- **The compile-side checks were run again with their real exit codes** (21:29): fmt, clippy with and without
+  `term`, `nu-check`: all 0.
+
 ## Not done
 
-- **No test has run on the Mac yet.** Next: the whole suite and the `term` tests, then the reasons for each
-  failure, reported to the owner before anything is fixed.
+- Nothing has been fixed: the owner is told what fails first.
 - The owner has not been asked about the seven things. `merge-0.6.0/for-the-owner/settings-return-and-open-folder.patch`
   still applies cleanly to `9ee5c9d` (`git apply --check`).
 - Step 3: no branch, no code. It opens with decisions that are the owner's: installing Zig on the Mac, the shape
