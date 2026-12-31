@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 31 Dec 2026, 00:17 (the Mac's local time).
+Last updated: 31 Dec 2026, 00:24 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -154,6 +154,24 @@ Asked again at 23:40, when the fixes had passed their review:
 11. Step 3: **install Zig and start tonight** with the first steps: tests that pin what an index holds today, the
     new branch, the walker switch, and a run of the suite to see what the switch alone changes. Stop before the
     design work. Zig 0.17.1 from Homebrew is on the Mac.
+
+Asked on 31 Dec, shortly after midnight, when the owner said to go on with step 3 on what was left of the limit
+("Lets continue with step 3 ... use up what we have left before the reset"):
+
+12. A location with no rules of its own, on the new walker: **keep today's index**. fffinder passes its own copy
+    of the library's built-in list as rules, so those folders stay skipped at any depth; the owner's rules come
+    after and win. Accepted with it, since no rule can restore them: a `.gitignore` outside any repository starts
+    to count, ignore files above a location stop counting, and a `!` line in a `.ignore` no longer brings back
+    hidden entries.
+13. Where a location's rules are stored: **a file of its own** beside `settings.json`, keyed by search location,
+    so that an older fffinder (0.5.1 is installed on the Mac) never reads or writes it.
+14. The followed-links test that fails on the new walker: **accept and document**. The test changes to what the
+    walker does, the manual's Follow symbolic links row says so, and it goes into the backlog as something to take
+    upstream.
+
+Decided by the session, not asked, and to be told to the owner: tonight builds the engine side (the walker, the
+rules file, the engine, saved indexes, tests, the manual); the rows in Settings come after. Until then a rule is
+set by editing the rules file.
 
 Also from the owner that evening: save the work often, since a usage limit can cut a session off, and push this
 notes branch to the fork after each checkpoint ("Yes please").
