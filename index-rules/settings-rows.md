@@ -5,14 +5,14 @@ Built in the night of 31 Dec 2026 on the owner's Mac, on `index-rules-per-locati
 made by the session and its builder, not by the owner, and each is easy to change. Nobody has seen it drawn: it
 was built and tested through the test window's element tree, and the app was never run.
 
-## State when this was written (02:30)
+## State
 
-- `70917aa` set a search location's index rules on its row in settings: the builder's commit, **not yet reviewed**.
-  It is on the Mac on `index-rules-per-location`, and on the fork as the branch `index-rules-settings-unreviewed`,
-  pushed there only so that it exists off the Mac. The reviewer may still amend it; the reviewed commit goes to
-  `index-rules-per-location` on the fork, and the extra branch can then go.
-- A reviewer is working on it. If the session was cut off before it finished: check out `index-rules-per-location`,
-  see what `git log 60a4297..HEAD` and `git status` show, run the suite, and review the commit as `GUIDE.md` says.
+- `e46ec3c` set a search location's index rules on its row in settings: **reviewed, and on the fork** on
+  `index-rules-per-location` since 02:41 on 31 Dec (a plain push). It replaces the builder's `70917aa`.
+- The fork also has a branch `index-rules-settings-unreviewed` at `70917aa`. It was pushed as a checkpoint while the
+  review ran, so that the work existed off the Mac, and is superseded. Whether it is deleted is the owner's call.
+- Checked after the review, apart from the reviewer: format, clippy with and without `term`, the whole suite three
+  times (956 of 956: the 940 of `60a4297` and sixteen new, none gone), the 24 `term` tests.
 
 ## What the builder made
 
@@ -129,3 +129,74 @@ Manual sentences I wrote without running them myself: 'until the scan ends a sea
 - The 'reachable at 110%' test passes for the layout as it is; I did not find a way to show it failing short of breaking Apply.
 - One more test now needs `git` on the machine that runs the suite (index_rules_say_whether_their_location_is_in_a_git_repository); the engine pins already do.
 - The follow-up after Apply is a detached task where the house pattern is a task field that a newer change replaces. I chose detach so a failed write is always reported; say if the field pattern is wanted.
+
+## The review
+
+Holds after review: **yes**.
+
+**Shown to fail without the change.** Done on 70917aa with one temporary change per part, each run against the rules tests of tests/controls.rs and tests/settings_file.rs, then restored (git status clean after each).
+
+1. Rule not applied on Apply (engine.set_index_rules taken out of Settings::set_index_rules): 5 controls tests failed, among them each_index_rules_switch_does_what_it_says_once_applied ('engine.index_rules().of(&fx.dir).index_hidden_and_ignored'), applying_one_locations_index_rules_leaves_the_other_location_alone, rules_applied_as_they_are_closed_still_reach_the_index, and the bigger-text test (left: no rules, right: the three applied).
+2. File not written (the persist branch forced off): all three new settings_file tests failed: index_rules_applied_in_settings_are_written_to_their_file (file entry left at defaults), settings_says_when_the_index_rules_file_cant_be_read_and_apply_keeps_it (no index_rules.bad.json), index_rules_that_cant_be_written_are_not_applied (the engine got the rule although nothing could be written). The 8 controls tests passed, as they should with writing off.
+3. Part open by default (show_settings opens the first location's rules): a_locations_index_rules_stay_closed_until_asked_for failed, and so did 7 tests that existed before (settings_dialog_controls, settings_nu_choice, settings_terminal_choice, settings_text_sizes, nushell_colors_and_editor, what_waited_for_a_nu_runs_with_the_one_chosen_in_settings, and two in tests/settings.rs). So closed by default is what keeps the old tests passing.
+4. Return closing Settings from the field (the field swapped for the kit's one-line Input): return_in_the_rules_field_makes_a_new_line_and_tab_leaves_the_field failed at 'Return in the field isn't Done'.
+
+My two new tests were also seen failing without their fix: a_change_keeps_what_the_file_holds_that_isnt_rules with the typed rewrite of the file put back, and index_rules_of_a_location_inside_another_say_whose_rules_count with the new line switched off (the line then read 'This folder is not in a git repository…').
+
+**Found.**
+
+- FAULT, fixed: Apply destroyed hand-written text without a word when the file could be read but held more than fffinder understands. The file was read into the typed rules and written back from them, so a top-level note, a misspelt field in another location's entry, and above all rules under a misspelt wrapper ("location" for "locations", which reads as 'no rules' with no warning line) were gone after the first Apply. Seen in a probe with writing on: {"note":…, "locations": {"/somewhere/else/": {"rules":["a"], "follow_ignore_file": false, "why": "x"}}} came back without note, follow_ignore_file and why.
+- FAULT, fixed: a search location inside another one (home and ~/Projects both listed) has no index of its own, and its rules panel behaved as if it had: it showed the git line, took rules, Apply wrote them and went quiet, and nothing was ever scanned by them. The research had named this ('state that in Settings for a nested row'). The manual's Index rules section already said such an entry does nothing; the window did not.
+- Not a fault, measured: with every part closed, 53 of the 54 elements the dialog reported at 60a4297's dialogs.rs have identical bounds at HEAD; only remove-root moved 28 px left (x 1020 to 992). Two elements are new on the row: ("root-rules", 0) and ("root-status", 0). `git diff 60a4297 HEAD -- tests` has 0 removed lines: no existing test body changed.
+- Keyboard, run: Tab order is Done, close, remove-root, the arrow, then when open the field, first switch, second switch, Apply (only while enabled), then Applications and Add Folder…; Shift+Tab is the exact reverse. Return on a switch toggles it and leaves Settings open, Space too. Return on Apply applies and leaves Settings open; Escape there closes. Return or Space on the arrow opens and closes the rules. Cmd+A, Cmd+V of nine mixed lines (CRLF, blank lines, leading and trailing spaces, an inner tab, non-ASCII, a comment), Cmd+Z and Cmd+Shift+Z all work in the field; a pasted 5,000-character line cost 19 ms and the field stayed 544 px wide; 40 lines keep the field at 8 rows.
+- Observed, left as is: after Apply by keyboard the button is dimmed while it still has the keyboard, and a second Return then closes Settings (a dimmed button passes Return to the dialog, where it is Done). Nothing is lost, the rules were applied.
+- Observed, left as is: rules written by hand with a space in front, an empty line or a NUL show 'Changed, not applied yet' with Apply enabled the moment their row opens, because the field's text is tidied before it is compared. Apply then writes the tidied lines, which turns a line with a space in front from one that does nothing into one that works.
+- Observed, left as is: with more than 8 lines the wheel over the field scrolls the field, not the dialog (with fewer it scrolls the dialog, as the builder's test shows).
+- Apply, run: twice with nothing changed starts no scan (a file made in between is not indexed); blank lines typed leave Apply dimmed; a second Apply clicked before the first ran is ignored and the state line then says 'Changed, not applied yet'; Apply then the location removed leaves the entry with the engine, no index, no notification, no crash; a second tab's Settings shows the rules the first tab applied; with writing off Apply reaches the engine and no index_rules.json appears.
+- The file, run with writing on in the harness's temp settings folder: a location whose path has a space, a double quote, a backslash, single quotes and non-ASCII letters round-trips; Apply makes the settings folder and the file when the folder is gone; a byte order mark, an empty file and a folder named index_rules.json all show the line and are kept as index_rules.bad.json with one notification; '[]' reads as no rules and is replaced without a word (it holds nothing); a file corrected by hand while the line shows is read by Apply, no file is set aside and the line goes; removing an unreadable file and reopening Settings clears the line.
+- Threads, by reading: the file is read and written only in background_spawn inside Settings::reread_index_rules and Settings::set_index_rules; Engine::in_repository runs in the background; engine.set_index_rules runs in the background. New on the window's thread: one engine.index_rules() when a row opens, which takes the engine's rules lock. That lock has two sites (engine.rs 1079 and 1111) and neither holds it across I/O or an index lock.
+- Wording against opening.md: no sentence in the panel, the manual or the Search Syntax footer says a rule brings back a dot file (the hint and the manual both send that to the switch), none promises another letter case or a parent's name working, and the repository line says 'files in it', which is right for a location below a repository's top (the .gitignore above is not applied). 'The git: filters stop working' is short for what the manual says in full (git:clean then finds every file).
+- Small, left: if an unreadable file is moved aside and the write that follows fails (disk full), the notification says only that the rules could not be written and the red line stays until the next reread, although the file is now index_rules.bad.json. The text is safe.
+- Small, left: a hand edit that Settings applies when it opens restarts an index without a status poll, so the row's count is stale until the next poll (the new-tab reread of 60a4297 has the same property).
+- Small, left: the two tests that make a folder unwritable (mode 0500) fail when the suite runs as root, as the existing a_change_that_could_not_be_written_is_written_with_the_next does.
+- Terminal mode and other systems, by reading only: nothing in src/term/, src/win.rs, or under cfg(windows) / cfg(not(macos)) uses what changed; the new code has cfg!() expressions only; --term delivers Return and Tab as the same key names and a paste as inserted text, so the field should behave the same there. Clippy with --features term is clean.
+
+**Repaired.**
+
+- crates/fffinder-core/src/index_rules.rs: LocationRules::save_change_to now edits the file as JSON instead of rewriting it from the typed rules. Only the location's own entry changes; everything else is written back as read, in the file's order: other entries, unknown fields, a misspelt wrapper, a note. The entry keeps its place and the spelling of its path (a slash at the end stays); a second entry for the same folder is dropped; all-default rules take the entry out. A file whose rules can't be read is still moved aside and the new one starts from the rules in use. New private helpers read_text, rules_in, read_whole, whole, set_entry. It relies on the workspace's serde_json 'preserve_order' feature, which Cargo.toml already asks for; the doc comment says so.
+- New core test a_change_keeps_what_the_file_holds_that_isnt_rules: compares the whole file text before and after, so one assertion shows the entry changed in place and nothing else did; then that default rules remove only the entry; then that a '[]' file is replaced.
+- src/finder/root_rules.rs: for a location inside another, the first line of the open rules now reads 'This folder is inside <outer>, which is a search location too. That folder’s index holds this one’s files, by that folder’s rules. Rules set here do nothing until this folder is indexed by itself.' It goes by the index status rows, not by the list of locations, so an outer folder that is missing on disk does not trigger it. The controls stay usable, since the entry counts once the folder is indexed by itself.
+- New window test index_rules_of_a_location_inside_another_say_whose_rules_count (tests/controls.rs, beside the two-location test): the inner row has no file count and its line names the outer folder; a rule applied on it brings nothing back; the same rule on the outer row does; with the outer location removed the inner one is indexed by the rule it was given and its line is the git line again.
+- docs/manual.md: the Apply paragraph of 'Index rules' now says the rest of the file is written back as it was, also what fffinder doesn't read, and that the entry keeps its place and spelling; the 'first line' row of the Settings table has the inside-another case.
+- Commit message: a paragraph for the location inside another, the Apply paragraph rewritten for what stays in the file, one clause added to the Changelog paragraph. Three checkpoint fixups were squashed into the one commit with `git rebase --autosquash 60a4297`; 60a4297 and below untouched.
+
+**The final checks, by the reviewer.** On the final commit e46ec3c, tree clean:
+- cargo fmt --all --check: exit 0
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0
+- the same with --features term: exit 0
+- FFFINDER_BIN=/usr/bin/false cargo test --workspace --no-fail-fast: three runs in a row, each exit 0 with 956 passed, 0 failed (954 of the builder plus my 2)
+- cargo test --lib --features term -- term:: : 24 passed, 0 failed
+- The 9 rules tests of tests/controls.rs and the 4 of tests/settings_file.rs run 20 times: 0 failed runs.
+
+**For the owner, from the review.**
+
+- The review changed two things beyond the builder's design, both easy to cut. (1) Apply now edits index_rules.json in place and keeps everything it doesn't understand; a newly written entry goes at the end of the file, not in path order. (2) A location inside another one gets its own first line in the rules panel. Say if you would sooner have such a row's controls dimmed, or no arrow on it at all.
+- Decide, unchanged from the builder: where the arrow sits (after the X, because an existing test fixes the Tab order; the X moved 28 px left) and whether it should carry a word; what Apply does with an unreadable file (now: kept as index_rules.bad.json, new file from the rules in use, said before and after); whether an unapplied draft may be dropped silently when the rules or Settings close; whether opening Settings should reread the file, which also applies waiting hand edits.
+- Decide: rules written by hand with a space in front, an empty line or a NUL show 'Changed, not applied yet' as soon as their row opens, and Apply writes the tidied lines. I left it: it nudges toward a file that works, but it reads as if you had changed something.
+- Know: after Apply by keyboard, a second Return closes Settings, because the dimmed button passes Return on to Done.
+- Know: Reset and Index Entire Disk were not clicked in any probe of mine, on purpose: in a test they would have pointed an index at your home folder or at /. That they leave the rules file alone is by reading the code (they only call set_search_roots).
+- Every string of the panel is in src/finder/root_rules.rs (without_rules, inside_another, the hint, the two switch explanations, the state line, the unreadable-file line). Nobody has seen the panel as pixels: no screenshot was taken and the app was never run, by instruction.
+- Still open from the builder's list and not touched: the Index Entire Disk tooltip ('Search everything'), no Cmd+Return for Apply, no summary of a location's rules on its closed row, the second window's open row not following an Apply made elsewhere, and the notes folder's engine.md still listing the Settings rows and the footer as open.
+
+**What the review did not reach.**
+
+- Linux and Windows: nothing compiled or run. Read only, as listed under found.
+- Terminal mode: the multi-line field was not typed into under --term. Clippy with the feature and the 24 term tests pass, which says nothing about typing there.
+- Two windows on the same settings: only two tabs in one window were run. That a row open in another window keeps comparing against the rules it opened with is from reading.
+- The row reading 'indexing…' during the scan Apply starts: a fixture scans too fast to catch it. Read only: the follow-up polls the status at once and the poll loops while any location scans.
+- Typing while a real scan runs: only typing between the click on Apply and its follow-up was run.
+- Reset and Index Entire Disk with rules present: not clicked (see for_the_owner).
+- Text at 200% and windows below 850x470: at 850x470 with text at 100% and at 150% every control of the open rules was reached by the wheel and used; my probe did not finish the 200% case.
+- Whether the wheel passes on to the dialog once a long rules field is at its end.
+- The colour of the unreadable-file line, the spacing, the arrow beside the X: element bounds only, no picture.
+- Two processes applying rules at the same moment (the read, change, write is not locked; settings.json has the same property).
