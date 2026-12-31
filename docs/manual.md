@@ -160,7 +160,7 @@ The status bar shows:
 - The time the search took, in milliseconds.
 - A spinner while a search or filter runs.
 - "Indexing N files…" while the index is being built, when the sidebar is hidden. The sidebar footer shows it otherwise.
-- In icon view, a slider for the icon size, from 32 to 128 points.
+- In icon view, a slider for the icon size, from 32 to 128 points. It is worked with the mouse: Tab passes over it, and a click on it leaves the keyboard where it was.
 
 ## Tabs and split view
 

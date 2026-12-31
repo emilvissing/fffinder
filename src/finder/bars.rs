@@ -486,10 +486,11 @@ impl Finder {
                             // press, and the arrow keys would then resize the
                             // icons. A press on it is a press on the status
                             // bar, so where the keyboard goes is settled
-                            // before the slider sees the press.
+                            // before the slider sees the press. Tab passes
+                            // over it for the same reason.
                             div()
                                 .capture_any_mouse_down(cx.listener(Self::keyboard_stays))
-                                .child(Slider::new(&self.icon_slider).w(ui(100.))),
+                                .child(Slider::new(&self.icon_slider).w(ui(100.)).tab_stop(false)),
                         )
                         .child(
                             Icon::new(IconName::Square)

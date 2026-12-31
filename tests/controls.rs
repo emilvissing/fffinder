@@ -2559,6 +2559,64 @@ fn the_icon_size_slider_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn tab_from_the_files_skips_the_icon_size_slider(cx: &mut TestAppContext) {
+    let fx = Fixture::new("slider-tab");
+    let mut ui = Ui::open(cx, &fx.dir);
+    assert_eq!(ui.read(|f| f.effective_view()), ViewMode::Icons);
+    let size = ui.read(|f| f.icon_size_for_test());
+    let sliders = |ui: &mut Ui| -> Vec<bool> {
+        ui.snapshots()
+            .into_iter()
+            .filter(|s| s.role() == Some(gpui_kit::Role::Slider))
+            .map(|s| matches!(s.try_focused(), Ok(Some(true))))
+            .collect()
+    };
+    assert_eq!(sliders(&mut ui), [false], "the slider is in the status bar");
+
+    // The slider is worked with the mouse. Tab from the files goes to the
+    // window's first button, as it does in the other views.
+    ui.select("notes.txt");
+    ui.press("tab");
+    assert_eq!(ui.snapshot("hide-sidebar").focused(), Some(true));
+    ui.press("right");
+    assert_eq!(ui.read(|f| f.icon_size_for_test()), size);
+
+    // Tab goes round the window's controls and comes back without a stop
+    // on the slider, and so does Shift+Tab the other way round.
+    for key in ["tab", "shift-tab"] {
+        let mut stops = 0;
+        loop {
+            ui.press(key);
+            stops += 1;
+            assert_eq!(sliders(&mut ui), [false], "{key}, {stops} times");
+            if ui.snapshot("hide-sidebar").focused() == Some(true) {
+                break;
+            }
+            assert!(stops < 100, "{key} never came back to Hide Sidebar");
+        }
+        assert!(stops > 1, "{key} went somewhere");
+    }
+
+    // Shift+Tab from the files goes back to the control before them, not
+    // round to the slider after them.
+    ui.select("notes.txt");
+    ui.press("shift-tab");
+    assert!(!ui.files_focused());
+    assert_eq!(sliders(&mut ui), [false]);
+    ui.press("left");
+    assert_eq!(ui.read(|f| f.icon_size_for_test()), size);
+
+    // The mouse works it as before: a drag along it sets the size, and
+    // doesn't leave it with the keyboard.
+    let bar = ui.snapshot("slider-bar-container").bounds();
+    let start = bar.origin + point(bar.size.width * 0.2, bar.size.height / 2.);
+    ui.drag_points(start, start + point(px(50.), px(0.)), Default::default());
+    let dragged = ui.read(|f| f.icon_size_for_test());
+    assert!(dragged > size, "icon size {size} -> {dragged}");
+    assert_eq!(sliders(&mut ui), [false]);
+}
+
+#[gpui_kit::test]
 fn the_settings_tooltip_names_its_shortcut(cx: &mut TestAppContext) {
     let fx = Fixture::new("settings-tip");
     let mut ui = Ui::open(cx, &fx.dir);
