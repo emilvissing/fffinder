@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 22:10 (the Mac's local time).
+Last updated: 30 Dec 2026, 23:35 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -81,14 +81,46 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
     removes the search location; the folder put back is empty) and pass with it. With the patch clippy is clean
     and the whole suite passes but for the Nushell test. `cargo fmt` wants one `assert!` of the test file wrapped.
 
+## The fixes: built, reviewed, and on `search-ui-polish` (not pushed)
+
+`search-ui-polish` is at `75ccbeb`, eight commits past `9ee5c9d`, on the Mac only: it is not pushed to the fork yet,
+which is the owner's call. `fixes.md` beside this file has the record of each commit and of its review.
+
+| Commit | What it does |
+| --- | --- |
+| `5626a15` | Return right after opening Settings closes it; no search location is removed. |
+| `38624db` | Return or Space in the Full Disk Access dialog no longer presses Don't Ask Again. |
+| `37044da` | Return confirms Delete Immediately and Empty Trash again; Space does nothing; a Return still held down from choosing the command in a menu is not taken as the answer. |
+| `40a1f78` | A folder open in the list, put back at once, comes back with its items. |
+| `01e909c` | The item menu shows every entry, and scrolls only in a window too short for it. |
+| `20926b4` | Tab from the files passes over the icon size slider. |
+| `502c3b9` | Upstream's two tests that failed on the Mac hold there and on CI (tests only). |
+| `75ccbeb` | The six fixes a user sees, written into `CHANGELOG.md` under [Unreleased]. |
+
+How they were made: two builders, one commit per fix, each with tests seen to fail first; then a reviewer who took
+each change out again and saw its tests fail, tried to break it, and repaired what it found. It found one fault: a
+Return that was still down and repeating could confirm a deletion. Checked again afterwards, apart from the
+reviewer: format, clippy with and without `term`, the whole suite three times (901 of 901 each time: the 890 from
+before and eleven new, none missing), the 24 `term` tests.
+
 ## Not done
 
-- Nothing has been fixed: the owner is told what fails first.
-- The fixes the owner chose (below) are being built on a local branch `mac-fixes`, made from `search-ui-polish`
-  at `9ee5c9d`: one commit each, by two implementers and a reviewer who must show that each new test fails without
-  its fix. `search-ui-polish` moves only when that review has passed. Nothing of it is pushed yet.
-- The item the owner left, the Actions menu that opens scrolled, is in the backlog:
-  `briefs/actions-menu-opens-scrolled.json`, and in `later.md`.
+- `search-ui-polish` is not pushed.
+- Nothing of this has been seen in the real app: every statement about a dialog or a menu is from the test window.
+  `report/owner.json` has what to try on the Mac.
+- Nothing was compiled for Linux or Windows; the changes were read for those systems. With `rustup` on the Mac
+  (since 30 Dec) the two targets could be added to type-check them here, as `xcheck.sh` did from Linux.
+- Open with the owner: the Full Disk Access dialog. The app only opens it while indexing waits, and that form has
+  no OK, so Return there opens System Settings and the dialog stays up. Return closing it, as before the merge,
+  would be a further change.
+- Found by the review, older than these fixes, not fixed: a dialog opened from the menu bar while a file's menu is
+  open leaves that menu open after the dialog is closed by a key, and Escape then does not close it; Delete
+  Immediately… from the menu bar while a name is being edited asks about the old name and then fails with a
+  notification; a second Return right after the one that confirms a deletion opens the next selected item.
+- Step 3, index rules per search location: no branch, no code. It opens with decisions that are the owner's:
+  installing Zig on the Mac, the shape of the settings file, what a location without rules should hold once the
+  walker has changed, and whether hidden files and files a `.gitignore` excludes count as "all relevant files".
+  The owner's one search location is the home folder.
 
 ## The owner's decisions on 30 Dec, on the Mac
 

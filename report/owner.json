@@ -518,5 +518,75 @@
   "cat": "limit",
   "id": "near-miss-beside-scattered",
   "text": "Four-letter words get their near misses listed but not ranked, so `mian` lists a folder named Many ahead of `main.rs`. Apps are still found by letters in order only (`safair` finds no Safari). A new file that is only a near miss of the search waits for Refresh."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "Settings: ⌘, then Return closes Settings, and every search location is still there. Look whether Done shows a focus ring when Settings opens."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "Delete Immediately… on a scratch file: the question looks as it did, with no focus ring on either button. Return deletes, Escape cancels, Space does nothing. In the Trash, choose Delete Immediately… from the item menu with Return and keep the key down: nothing is deleted until you let go and press Return again."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "The Full Disk Access dialog at startup, with Full Disk Access off and the check on: Return opens System Settings and the dialog stays up. Only a click, or Tab to it, reaches Don't Ask Again."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "A folder open in the list: ⌘⌫, then ⌘Z at once. It comes back open with its items."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "Right-click a file: the menu shows every entry down to Move to Trash without scrolling in a window of the default size. With larger text or in a short window it scrolls."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "Icon view: Tab from the files goes to Hide Sidebar and never to the size slider. The slider still works with the mouse, by a press and by a drag."
+ },
+ {
+  "cat": "mac",
+  "id": "mac-fixes",
+  "text": "With VoiceOver on, open the delete question: the keyboard starts on a node without a label, so listen to what is announced."
+ },
+ {
+  "cat": "call",
+  "id": "mac-fixes",
+  "text": "A Return that is still held down from choosing Delete Immediately… or Empty Trash… in a menu is not taken as the answer. The review added this; it was not asked for. One guard in `confirm_danger` (src/finder/trash.rs) decides it."
+ },
+ {
+  "cat": "call",
+  "id": "mac-fixes",
+  "text": "The Full Disk Access dialog is only ever opened while indexing waits, and that form has no OK. So Return there opens System Settings and the dialog stays up; the form where Return closes it is rare."
+ },
+ {
+  "cat": "limit",
+  "id": "mac-fixes",
+  "text": "A folder put back from the Trash shows the items it had when it left until the window's next look, two seconds at most. A new folder made under the same name in that time shows them too."
+ },
+ {
+  "cat": "limit",
+  "id": "mac-fixes",
+  "text": "Older than these fixes: a dialog opened from the menu bar while a file's menu is open leaves that menu open after the dialog is closed by a key, and Escape then does not close it. A click does."
+ },
+ {
+  "cat": "limit",
+  "id": "mac-fixes",
+  "text": "Older than these fixes: Delete Immediately… from the menu bar while a name is being edited asks about the old name and then fails with a notification. A second Return right after the one that confirms a deletion opens the next selected item."
+ },
+ {
+  "cat": "limit",
+  "id": "mac-fixes",
+  "text": "With Nushell 0.118, Explore Data shows the numbers of a CSV file as text: `from csv` no longer infers them. The app shows what the installed Nushell gives."
+ },
+ {
+  "cat": "upstream",
+  "id": "",
+  "text": "Two of upstream's tests fail outside its CI: `explores_nested_data_with_real_nu` with Nushell 0.118 (every time), and `watch_streams_changes_as_json_lines` on a Mac (some runs, on upstream's main too). Both are mended on the branch. Not reported upstream."
  }
 ]
