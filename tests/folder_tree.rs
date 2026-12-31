@@ -1009,7 +1009,9 @@ fn return_in_the_full_disk_access_dialog_closes_it_and_goes_on_asking(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn return_while_indexing_waits_for_full_disk_access_opens_system_settings(cx: &mut TestAppContext) {
+fn return_while_indexing_waits_for_full_disk_access_only_closes_the_dialog(
+    cx: &mut TestAppContext,
+) {
     let fx = Fixture::new("disk-access-held-return");
     let mut ui = Ui::open(cx, &fx.dir);
     let roots = |ui: &mut Ui| {
@@ -1021,43 +1023,120 @@ fn return_while_indexing_waits_for_full_disk_access_opens_system_settings(cx: &m
     let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
     let opened = SystemCall::OpenUrl(fffinder::disk_access::SETTINGS_URL.into());
     // As startup leaves things when access is off and asking is on.
-    ui.cx.update(|cx| {
-        cx.global::<fffinder::finder::AppState>()
-            .engine
-            .set_roots(&[]);
-        cx.set_global(fffinder::disk_access::IndexHeld(true));
-    });
+    let hold = |ui: &mut Ui| {
+        ui.cx.update(|cx| {
+            cx.global::<fffinder::finder::AppState>()
+                .engine
+                .set_roots(&[]);
+            cx.set_global(fffinder::disk_access::IndexHeld(true));
+        })
+    };
+    hold(&mut ui);
+    // An item is selected, so a Return or a Space that got past the dialog
+    // to the files would open it, or show it in Quick Look.
+    ui.select("Budget.csv");
 
     // While indexing waits the dialog has no OK, and opens with the keyboard
-    // on Open System Settings: Return decides nothing.
+    // on none of its buttons: Return closes it and decides nothing.
     ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
     assert!(ui.dialog_open());
     assert!(!ui.exists("disk-access-ok"));
     ui.press("enter");
-    assert_eq!(ui.system_calls(), std::slice::from_ref(&opened));
-    assert!(ui.dialog_open(), "opening Settings leaves the dialog up");
+    assert!(!ui.dialog_open(), "Return closes the dialog");
+    assert!(ui.system_calls().is_empty(), "and opens nothing");
     assert!(asks(&ui), "Return leaves the check at startup on");
     assert!(held(&mut ui), "and indexing waiting");
     assert!(roots(&mut ui).is_empty());
 
-    // Space presses the same button.
+    // The sidebar opens it again. Space presses no button, since none has
+    // the keyboard, and Escape closes the dialog as Return does.
+    ui.click("index-status");
+    assert!(ui.dialog_open());
+    for button in ["disk-access-never", "disk-access-index", "disk-access-open"] {
+        assert!(!on(&mut ui, button), "{button} has the keyboard");
+    }
+    ui.press("space");
+    assert!(ui.dialog_open(), "Space does nothing");
+    assert!(!ui.read(|f| f.quick_look_is_open()));
+    ui.press("escape");
+    assert!(!ui.dialog_open());
+    assert!(ui.system_calls().is_empty());
+    assert!(asks(&ui) && held(&mut ui));
+    assert!(roots(&mut ui).is_empty());
+
+    // Tab goes to Don't Ask Again, Index Without It and Open System
+    // Settings, and the one that has the keyboard takes Return and Space as
+    // its own.
+    ui.click("index-status");
+    ui.press("tab");
+    assert!(on(&mut ui, "disk-access-never"));
+    ui.press("tab");
+    assert!(on(&mut ui, "disk-access-index"));
+    ui.press("tab");
+    assert!(on(&mut ui, "disk-access-open"));
+    ui.press("enter");
+    assert_eq!(ui.system_calls(), std::slice::from_ref(&opened));
+    assert!(ui.dialog_open(), "opening Settings leaves the dialog up");
     ui.press("space");
     assert_eq!(ui.system_calls(), [opened.clone(), opened.clone()]);
     assert!(ui.dialog_open());
     assert!(asks(&ui) && held(&mut ui));
-
-    // Index Without It and Don't Ask Again are still there for Tab.
     ui.press("shift-tab");
     assert!(on(&mut ui, "disk-access-index"));
-    ui.press("shift-tab");
-    assert!(on(&mut ui, "disk-access-never"));
-    ui.press("tab");
     ui.press("enter");
     assert!(!ui.dialog_open());
     assert!(!held(&mut ui));
     assert_eq!(roots(&mut ui).len(), 1, "Index Without It starts indexing");
     assert!(asks(&ui));
+
+    // Don't Ask Again is the first that Tab goes to.
+    hold(&mut ui);
+    ui.click("index-status");
+    ui.press("tab");
+    ui.press("space");
+    assert!(!ui.dialog_open());
+    assert!(!asks(&ui), "Space on Don't Ask Again turns the check off");
+    assert!(!held(&mut ui));
+    assert_eq!(roots(&mut ui).len(), 1);
     assert_eq!(ui.system_calls().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_return_held_down_as_the_full_disk_access_dialog_opens_doesnt_close_it(
+    cx: &mut TestAppContext,
+) {
+    let fx = Fixture::new("disk-access-held-key");
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.cx
+        .update(|cx| cx.set_global(fffinder::disk_access::IndexHeld(true)));
+
+    // The dialog opens as fffinder starts, so the Return that started it,
+    // in a terminal or in Spotlight, can still be down, and the system
+    // sends it again and again, each a repeat. They close nothing.
+    ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
+    let keystroke = ui
+        .cx
+        .update(|cx| Keystroke::parse_with_os("enter", cx.platform_info().os))
+        .expect("a key");
+    for _ in 0..2 {
+        let repeat = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        };
+        ui.window(|window, cx| {
+            window.dispatch_event(repeat.to_platform_input(), cx);
+        });
+        ui.settle();
+    }
+    assert!(ui.dialog_open(), "a Return that repeats doesn't close it");
+
+    // Let go and pressed again, it does.
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+    assert!(ui.system_calls().is_empty());
+    assert!(ui.read(|f| f.config().ask_for_full_disk_access));
+    assert!(ui.cx.read(fffinder::disk_access::index_held));
 }
 
 #[gpui_kit::test]

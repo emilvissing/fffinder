@@ -39,9 +39,13 @@ impl Finder {
     pub fn ask_for_full_disk_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_before_dialog(window, cx);
         let view = cx.entity();
-        // Return goes to the button that has the keyboard, so the dialog
-        // opens with it on the one that decides nothing: OK, or Open System
-        // Settings while indexing waits and there is no OK.
+        // Return goes to the button that has the keyboard, and the kit gives
+        // it to the first one, Don't Ask Again, unless something in the
+        // dialog has it already. So it starts on what decides nothing: OK,
+        // or, while indexing waits and there is no OK, a node of no size in
+        // the text. A key that node does nothing with is left to the dialog,
+        // where Return closes it as Escape does, and Tab goes on from it to
+        // the buttons.
         let default = cx.focus_handle();
         let first = std::cell::Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
@@ -75,7 +79,24 @@ impl Finder {
                             )
                         })
                         .child("Open System Settings to Privacy & Security › Full Disk Access.")
-                        .child(div().text_color(muted).child(what_to_turn_on())),
+                        .child(div().text_color(muted).child(what_to_turn_on()))
+                        .when(held, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .size_0()
+                                    .track_focus(&default)
+                                    // The dialog opens as fffinder starts, so
+                                    // the Return that started it can still be
+                                    // down, and comes again as a repeat. That
+                                    // would close the dialog before it's read.
+                                    .on_key_down(|event, _, cx| {
+                                        if event.is_held && event.keystroke.key == "enter" {
+                                            cx.stop_propagation();
+                                        }
+                                    }),
+                            )
+                        }),
                 )
                 .footer(
                     DialogFooter::new()
@@ -107,7 +128,6 @@ impl Finder {
                             Button::new("disk-access-open")
                                 .primary()
                                 .label("Open System Settings")
-                                .when(held, |button| button.track_focus(&default))
                                 .on_click(|_, _, cx| {
                                     crate::system::open_url(disk_access::SETTINGS_URL, cx)
                                 }),
