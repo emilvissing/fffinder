@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 21:40 (the Mac's local time).
+Last updated: 30 Dec 2026, 21:50 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -73,11 +73,18 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
 - **The compile-side checks were run again with their real exit codes** (21:29): fmt, clippy with and without
   `term`, `nu-check`: all 0.
 
+- **Two side checks in throwaway worktrees** (21:31 to 21:35), so the code checkout stayed untouched:
+  - Upstream's `main` (`404db16`) on this Mac: its watch test fails too, less often (4 of 12 by itself, 1 of 6
+    runs of its whole binary, against 11 of 12 and 12 of 12 on the branch), on the same first events. Its
+    `explores_nested_data_with_real_nu` fails the same way. Why the branch fails more often was not looked into.
+  - The handover's patch on `9ee5c9d`: both tests of `zz_optional_fixes.rs` fail without it (Return in Settings
+    removes the search location; the folder put back is empty) and pass with it. With the patch clippy is clean
+    and the whole suite passes but for the Nushell test. `cargo fmt` wants one `assert!` of the test file wrapped.
+
 ## Not done
 
 - Nothing has been fixed: the owner is told what fails first.
-- The owner has not been asked about the seven things. `merge-0.6.0/for-the-owner/settings-return-and-open-folder.patch`
-  still applies cleanly to `9ee5c9d` (`git apply --check`).
+- The owner is being asked about the seven things, and about the two failing tests.
 - Step 3: no branch, no code. It opens with decisions that are the owner's: installing Zig on the Mac, the shape
   of the settings file, what a location without rules should hold once the walker has changed, and whether hidden
   files and files a `.gitignore` excludes count as "all relevant files".
