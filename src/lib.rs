@@ -35,7 +35,7 @@ pub mod workspace;
 use crate::finder::{AppState, Finder, PickerOptions};
 use crate::model::Location;
 use fffinder_core::config::WindowPlacement;
-use fffinder_core::{Config, Engine, EngineOptions, config};
+use fffinder_core::{Config, Engine, EngineOptions, LocationRules, config};
 use gpui_kit::*;
 use std::path::PathBuf;
 
@@ -79,8 +79,9 @@ pub fn run(args: args::Args) {
         false => disk_access::Access::Unknown,
     };
     let hold_index = disk_access::holds_index(access, config.ask_for_full_disk_access);
-    // Otherwise indexing starts right away, in the background.
-    let engine = Engine::new(EngineOptions {
+    // Otherwise indexing starts right away, in the background. Each search
+    // location's own rules for its index are in a file beside the settings.
+    let options = EngineOptions {
         roots: match hold_index {
             true => Vec::new(),
             false => config.search_roots.clone(),
@@ -89,7 +90,8 @@ pub fn run(args: args::Args) {
         db_dir: Some(config::data_dir().join("gui")),
         watch: true,
         search: config.search.clone(),
-    });
+    };
+    let engine = Engine::with_index_rules(options, LocationRules::load());
     let nu = nushell::find_nu(config.nu_path.as_deref());
 
     // macOS keeps running with no windows open, like Finder, so the index

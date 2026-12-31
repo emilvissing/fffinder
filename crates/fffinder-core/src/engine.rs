@@ -7,6 +7,7 @@
 use crate::app_list::AppList;
 use crate::config::{SearchCase, SearchSettings};
 use crate::entry::{FileEntry, display_name};
+use crate::index_rules::{IndexRules, LocationRules};
 use crate::kind::{self, KindFilter};
 use crate::listing::{self, SortKey, SortOrder};
 use crate::saved_index::{Key, SavedIndexes};
@@ -75,17 +76,21 @@ struct RootIndex {
     /// Its watcher reports to the engine's [`Changes`]. Shared by the
     /// copies of this index, which are all the one picker.
     followed: Arc<Mutex<bool>>,
+    /// The root's own rules for what its index holds, which the index was
+    /// started with.
+    rules: IndexRules,
 }
 
 impl RootIndex {
     fn start(
         path: &Path,
+        rules: IndexRules,
         frecency: &SharedFrecency,
         watch: bool,
         settings: &SearchSettings,
     ) -> anyhow::Result<RootIndex> {
         let picker = SharedFilePicker::default();
-        Self::index(&picker, path, frecency, watch, settings)?;
+        Self::index(&picker, path, &rules, frecency, watch, settings)?;
         Ok(RootIndex {
             path: path.to_path_buf(),
             canonical: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
@@ -93,15 +98,37 @@ impl RootIndex {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules,
         })
     }
 
-    /// Have `picker` index `path` from nothing, by the rules for where `path`
-    /// is now ([`ignore_options`]). A picker that has an index gets the new
-    /// one in its place and keeps its watch subscriptions.
+    /// This root with an index made from nothing by `rules`. fff-search has
+    /// no way to give an index other rules, so the picker gets a new index in
+    /// place of the one it has, which keeps the root's watch subscriptions.
+    /// The index saved for the root was made by the rules it had, so the new
+    /// one has none to answer from.
+    fn restart(
+        &self,
+        rules: IndexRules,
+        frecency: &SharedFrecency,
+        watch: bool,
+        settings: &SearchSettings,
+    ) -> anyhow::Result<RootIndex> {
+        Self::index(&self.picker, &self.path, &rules, frecency, watch, settings)?;
+        Ok(RootIndex {
+            saved: SharedFilePicker::default(),
+            rules,
+            ..self.clone()
+        })
+    }
+
+    /// Have `picker` index `path` from nothing, by `rules` and by where
+    /// `path` is now ([`ignore_options`]). A picker that has an index gets
+    /// the new one in its place and keeps its watch subscriptions.
     fn index(
         picker: &SharedFilePicker,
         path: &Path,
+        rules: &IndexRules,
         frecency: &SharedFrecency,
         watch: bool,
         settings: &SearchSettings,
@@ -110,9 +137,14 @@ impl RootIndex {
             picker.clone(),
             frecency.clone(),
             picker_options(path, watch, settings),
-            ignore_options(path),
+            ignore_options(path, rules),
         )
         .map_err(|e| anyhow::anyhow!("cannot index {}: {e}", path.display()))
+    }
+
+    /// The name of this root's saved index.
+    fn key(&self, settings: &SearchSettings) -> Key {
+        Key::new(&self.path, settings.follow_symlinks, &self.rules)
     }
 
     /// Whether the index was started with the rules for where its root is
@@ -125,7 +157,8 @@ impl RootIndex {
             .and_then(|g| g.as_ref())
             .map(|picker| picker.ignore_options().extra_ignore.clone());
         drop(guard);
-        started_with.is_none_or(|rules| rules == ignore_options(&self.path).extra_ignore)
+        let now = ignore_options(&self.path, &self.rules).extra_ignore;
+        started_with.is_none_or(|rules| rules == now)
     }
 
     /// In the background, open the index `files` holds for this root until
@@ -137,7 +170,7 @@ impl RootIndex {
         settings: &SearchSettings,
     ) {
         let root = self.clone();
-        let key = Key::new(&root.path, settings.follow_symlinks);
+        let key = root.key(settings);
         let options = picker_options(&root.path, false, settings);
         let spawned = std::thread::Builder::new()
             .name("saved-index".into())
@@ -409,8 +442,9 @@ const SKIPPED_FOLDERS: &[&str] = &[
     "AppData/Roaming",
 ];
 
-/// What fff-search is told to leave out of the index of `path`, on top of
-/// what it leaves out itself.
+/// What fff-search is told about the index of `path`, a folder with the
+/// rules `own`: what to leave out on top of what it leaves out itself, what
+/// to bring back, and which of its own skipping to drop.
 ///
 /// Its walker reads a listed folder whose name has a slash (`target/debug`)
 /// as a path from the top of the index and skips it there only, so each of
@@ -423,18 +457,50 @@ const SKIPPED_FOLDERS: &[&str] = &[
 /// would, so an index there gets none. With any rule set, fff-search's
 /// watcher also walks a folder that arrives from the top of the index, which
 /// is what makes it take in what a scan of the folder would.
-fn ignore_options(path: &Path) -> FilePickerIgnoreOptions {
-    if in_repository(path) {
-        return FilePickerIgnoreOptions::default();
+///
+/// The folder's own lines come after those, so where both speak of a folder
+/// its own line wins. A folder that is to hold hidden and ignored files has
+/// fff-search take no notice of git, which also drops its list, so there the
+/// rules for the listed folders are left out as well.
+fn ignore_options(path: &Path, own: &IndexRules) -> FilePickerIgnoreOptions {
+    let mut rules: Vec<String> = Vec::new();
+    if !own.index_hidden_and_ignored && !in_repository(path) {
+        let listed = SKIPPED_FOLDERS
+            .iter()
+            .filter(|folder| folder.contains('/') && !folder.starts_with('.'));
+        rules.extend(listed.map(|folder| format!("**/{folder}")));
     }
-    let rules: Vec<String> = SKIPPED_FOLDERS
-        .iter()
-        .filter(|folder| folder.contains('/') && !folder.starts_with('.'))
-        .map(|folder| format!("**/{folder}"))
-        .collect();
+    rules.extend(own.rules.iter().cloned());
     FilePickerIgnoreOptions {
         extra_ignore: Arc::from(rules),
-        ..Default::default()
+        disable_git: own.index_hidden_and_ignored,
+        disable_ignore_files: !own.follow_ignore_files,
+    }
+}
+
+/// Whether fff-search refuses to start an index by `rules`. A NUL character
+/// in a line is all it refuses.
+fn refuses(rules: &IndexRules) -> bool {
+    rules.rules.iter().any(|line| line.contains('\0'))
+}
+
+/// The rules the index of `root` is started with: its own of `rules`, or
+/// none when fff-search would refuse those, so that the root is still
+/// indexed, as a root without rules is.
+fn rules_for(rules: &LocationRules, root: &Path) -> IndexRules {
+    Some(rules.of(root))
+        .filter(|own| !refuses(own))
+        .unwrap_or_default()
+}
+
+/// Log each root whose rules fff-search would refuse, once, when the rules
+/// arrive. Nothing else tells of it: the root is indexed without them.
+fn warn_of_refused(rules: &LocationRules) {
+    for (root, _) in rules.locations().filter(|(_, own)| refuses(own)) {
+        log::warn!(
+            "{} is indexed without its index rules: one of them holds a NUL character",
+            root.display()
+        );
     }
 }
 
@@ -941,12 +1007,34 @@ pub struct Engine {
     search: RwLock<SearchSettings>,
     /// Where the roots' indexes are saved; `None` keeps them in memory only.
     saved: Option<Arc<SavedIndexes>>,
+    /// The roots' own rules for what their indexes hold. They are changed,
+    /// and read to index by, only while `indexes` is held for writing, so
+    /// the indexes are always those of the rules here.
+    rules: RwLock<LocationRules>,
     generation: AtomicU64,
     changes: Arc<Changes>,
 }
 
 impl Engine {
     pub fn new(options: EngineOptions) -> Arc<Engine> {
+        Self::with_index_rules(options, LocationRules::default())
+    }
+
+    /// [`Self::new`], with each root's own rules for what its index holds.
+    /// They come with the roots because a root's saved index goes by its
+    /// rules: roots indexed first and given their rules afterwards would
+    /// have their saved indexes removed at every launch.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - The roots and how they are indexed
+    /// * `rules` - The rules of each root that has any
+    ///
+    /// # Returns
+    ///
+    /// The engine, indexing its roots in the background
+    pub fn with_index_rules(options: EngineOptions, rules: LocationRules) -> Arc<Engine> {
+        warn_of_refused(&rules);
         let (frecency, queries) = open_dbs(options.db_dir.as_deref());
         let engine = Arc::new(Engine {
             indexes: RwLock::new(Indexes::default()),
@@ -962,6 +1050,7 @@ impl Engine {
             saved: options
                 .db_dir
                 .map(|dir| Arc::new(SavedIndexes::new(dir.join("indexes")))),
+            rules: RwLock::new(rules),
             generation: AtomicU64::new(0),
             changes: Arc::default(),
         });
@@ -973,19 +1062,102 @@ impl Engine {
         engine
     }
 
-    /// Replace the indexed roots. Unchanged roots keep their index.
+    /// Replace the indexed roots. A root that is unchanged keeps its index.
     pub fn set_roots(&self, roots: &[PathBuf]) {
         let roots = normalize_roots(roots);
-        let settings = self.search_settings();
-        self.keep_saved(&roots, &settings);
-        let mut indexes = self.indexes.write().unwrap_or_else(|e| e.into_inner());
-        let mut keep: Vec<RootIndex> = Vec::new();
-        for root in &roots {
-            if let Some(existing) = indexes.roots.iter().find(|r| &r.path == root) {
-                keep.push(existing.clone());
-                continue;
+        let restarted = {
+            let mut indexes = self.indexes.write().unwrap_or_else(|e| e.into_inner());
+            self.index_roots(&mut indexes, &roots)
+        };
+        if restarted {
+            self.changes.rescan();
+        }
+    }
+
+    /// Each root's own rules for what its index holds.
+    pub fn index_rules(&self) -> LocationRules {
+        self.rules.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The rules the index of a root goes by.
+    ///
+    /// # Arguments
+    ///
+    /// * `root` - The root's path
+    ///
+    /// # Returns
+    ///
+    /// The root's own rules as its index was started with them; those of a
+    /// root without rules when it has none, when fff-search refuses the ones
+    /// it has, and when `root` isn't indexed
+    pub fn index_rules_of(&self, root: &Path) -> IndexRules {
+        let indexes = self.read_indexes();
+        let index = indexes.roots.iter().find(|r| r.path == root);
+        index.map(|r| r.rules.clone()).unwrap_or_default()
+    }
+
+    /// Use new rules for what the roots' indexes hold. A root whose rules
+    /// changed is indexed again from nothing, by its new ones, and searches
+    /// are told as they are of a rescan; every other root keeps its index.
+    /// Rules for a folder that is no root wait until it is one.
+    ///
+    /// # Arguments
+    ///
+    /// * `rules` - The rules of each root that has any
+    pub fn set_index_rules(&self, rules: LocationRules) {
+        let restarted = {
+            let mut indexes = self.indexes.write().unwrap_or_else(|e| e.into_inner());
+            {
+                let mut current = self.rules.write().unwrap_or_else(|e| e.into_inner());
+                if *current == rules {
+                    return;
+                }
+                warn_of_refused(&rules);
+                *current = rules;
             }
-            match RootIndex::start(root, &self.frecency, self.watch, &settings) {
+            let roots: Vec<PathBuf> = indexes.roots.iter().map(|r| r.path.clone()).collect();
+            // An app that still holds its roots back has none here, and
+            // indexing none would remove the saved indexes they wait for.
+            !roots.is_empty() && self.index_roots(&mut indexes, &roots)
+        };
+        if restarted {
+            self.changes.rescan();
+        }
+    }
+
+    /// Make `indexes` those of `roots`, which are normalized, by the rules
+    /// each has now. A root keeps its index while its path and its rules are
+    /// what they were. One with other rules is indexed again in the picker
+    /// it has. Returns whether any was, for the caller to count as a rescan
+    /// once it has let go of `indexes`: a search on a window found in the
+    /// old index what the new one may not hold.
+    fn index_roots(&self, indexes: &mut Indexes, roots: &[PathBuf]) -> bool {
+        let settings = self.search_settings();
+        let rules = self.index_rules();
+        let wanted: Vec<(&PathBuf, IndexRules)> = roots
+            .iter()
+            .map(|root| (root, rules_for(&rules, root)))
+            .collect();
+        let keys = wanted
+            .iter()
+            .map(|(root, rules)| Key::new(root, settings.follow_symlinks, rules));
+        self.keep_saved(keys.collect(), &settings);
+        let mut keep: Vec<RootIndex> = Vec::new();
+        let mut restarted = false;
+        for (root, rules) in wanted {
+            let existing = indexes.roots.iter().find(|r| &r.path == root);
+            let started = match existing {
+                Some(existing) if existing.rules == rules => {
+                    keep.push(existing.clone());
+                    continue;
+                }
+                Some(existing) => {
+                    restarted = true;
+                    existing.restart(rules, &self.frecency, self.watch, &settings)
+                }
+                None => RootIndex::start(root, rules, &self.frecency, self.watch, &settings),
+            };
+            match started {
                 Ok(index) => {
                     if let Some(files) = self.saved.as_ref().filter(|_| settings.save_index) {
                         index.restore_and_save(Arc::clone(files), self.frecency.clone(), &settings);
@@ -997,20 +1169,19 @@ impl Engine {
         }
         indexes.roots = keep;
         self.generation.fetch_add(1, Ordering::Relaxed);
+        restarted
     }
 
-    /// Keep the saved indexes of `roots` and remove the others, or all of
-    /// them when `settings` turns saving off.
-    fn keep_saved(&self, roots: &[PathBuf], settings: &SearchSettings) {
+    /// Keep the saved indexes named by `keys` and remove the others, or all
+    /// of them when `settings` turns saving off.
+    fn keep_saved(&self, keys: HashSet<Key>, settings: &SearchSettings) {
         let Some(files) = &self.saved else {
             return;
         };
-        let roots = roots.iter().filter(|_| settings.save_index);
-        files.keep(
-            roots
-                .map(|root| Key::new(root, settings.follow_symlinks))
-                .collect(),
-        );
+        files.keep(match settings.save_index {
+            true => keys,
+            false => HashSet::new(),
+        });
     }
 
     /// Save every root's index as it is now, with what changed since its
@@ -1021,10 +1192,10 @@ impl Engine {
         let Some(files) = &self.saved else {
             return;
         };
-        let follow_symlinks = self.search_settings().follow_symlinks;
+        let settings = self.search_settings();
         let roots = self.read_indexes().roots.clone();
         for root in &roots {
-            files.save(&Key::new(&root.path, follow_symlinks), &root.picker);
+            files.save(&root.key(&settings), &root.picker);
         }
     }
 
@@ -1073,7 +1244,8 @@ impl Engine {
             *self.indexes.write().unwrap_or_else(|e| e.into_inner()) = Indexes::default();
             self.set_roots(&roots);
         } else if saving {
-            self.keep_saved(&self.roots(), &settings);
+            let roots = self.read_indexes().roots.clone();
+            self.keep_saved(roots.iter().map(|r| r.key(&settings)).collect(), &settings);
             self.save_indexes();
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -1166,7 +1338,10 @@ impl Engine {
                 true => index
                     .trigger_full_rescan_async(&self.frecency)
                     .map_err(|e| anyhow::anyhow!("rescan {}: {e}", path.display())),
-                false => RootIndex::index(index, path, &self.frecency, self.watch, &settings),
+                false => {
+                    let rules = &root.rules;
+                    RootIndex::index(index, path, rules, &self.frecency, self.watch, &settings)
+                }
             };
             if let Err(err) = rescanned {
                 log::warn!("{err}");
@@ -1403,7 +1578,16 @@ impl Engine {
                 return vec![index.clone()];
             }
         }
-        match RootIndex::start(scope, &self.frecency, self.watch, &self.search_settings()) {
+        // A folder outside every root is nobody's search location, so it has
+        // no rules of its own.
+        let none = IndexRules::default();
+        match RootIndex::start(
+            scope,
+            none,
+            &self.frecency,
+            self.watch,
+            &self.search_settings(),
+        ) {
             Ok(index) => {
                 let mut indexes = self.indexes.write().unwrap_or_else(|e| e.into_inner());
                 indexes.adhoc.retain(|r| r.path != scope);
@@ -4594,6 +4778,7 @@ mod tests {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules: IndexRules::default(),
         };
         let base = Path::new("/long/tree");
         let scope = |s: &str| root.in_base(Path::new(s), base);
@@ -4615,6 +4800,7 @@ mod tests {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules: IndexRules::default(),
         };
         let base = Path::new("/fff/tree");
         let spell = |path: &str, real: Option<&str>, is_dir: bool| {
@@ -4681,6 +4867,7 @@ mod tests {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules: IndexRules::default(),
         };
         // The second is given through a link, as `/var` is one on macOS.
         let roots = [
@@ -5778,6 +5965,8 @@ mod tests {
         let mut paths: Vec<String> = found
             .hits
             .iter()
+            // Another location's files are not this one's.
+            .filter(|hit| hit.entry.path.iter().any(|part| part == top))
             .map(|hit| {
                 let inside: Vec<_> = hit
                     .entry
@@ -6376,6 +6565,577 @@ mod tests {
             "the file is read, as the file it leaves out shows, and hidden \
              entries are skipped before its `!` lines are asked"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// Rules of these lines and nothing else.
+    fn lines(lines: &[&str]) -> IndexRules {
+        IndexRules {
+            rules: lines.iter().map(|line| line.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// An engine indexing each of `locations` by its own rules, ready to
+    /// search.
+    fn engine_with_rules(locations: &[(&Path, IndexRules)]) -> Result<Arc<Engine>, String> {
+        let mut rules = LocationRules::default();
+        for (location, own) in locations {
+            rules.set(location, own.clone());
+        }
+        let options = EngineOptions {
+            roots: locations.iter().map(|(l, _)| l.to_path_buf()).collect(),
+            app_dirs: Vec::new(),
+            db_dir: None,
+            watch: false,
+            search: Default::default(),
+        };
+        let engine = Engine::with_index_rules(options, rules);
+        match engine.wait_ready(Duration::from_secs(10)) {
+            true => Ok(engine),
+            false => Err("the locations weren't indexed in time".into()),
+        }
+    }
+
+    /// [`held`], of `location` indexed by `rules`.
+    fn held_with(
+        location: &Path,
+        rules: IndexRules,
+    ) -> Result<(Vec<String>, bool), Box<dyn std::error::Error>> {
+        let engine = engine_with_rules(&[(location, rules)])?;
+        let in_git = engine.status().first().is_some_and(|root| root.git_repo);
+        Ok((held_by(&engine, location)?, in_git))
+    }
+
+    /// The files of `location` in which a content search finds `needle`, as
+    /// sorted paths inside it.
+    fn holding(engine: &Engine, location: &Path, needle: &str) -> Vec<String> {
+        let found = engine.grep(&GrepRequest {
+            patterns: vec![needle.into()],
+            limit: 100,
+            ..Default::default()
+        });
+        let top = location.file_name().unwrap_or_default();
+        let mut paths: Vec<String> = found
+            .hits
+            .iter()
+            .filter(|hit| hit.path.iter().any(|part| part == top))
+            .map(|hit| {
+                let inside: Vec<_> = hit
+                    .path
+                    .iter()
+                    .skip_while(|part| *part != top)
+                    .skip(1)
+                    .map(|part| part.to_string_lossy())
+                    .collect();
+                inside.join("/")
+            })
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn a_rule_brings_back_a_folder_the_index_skips_and_its_files_are_found()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rule-brings-back")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "node_modules/mark.js",
+                "node_modules/deeper/mark.js",
+                "a/b/node_modules/mark.js",
+                "target/debug/mark.txt",
+            ],
+        )?;
+        std::fs::write(dir.join("node_modules/deeper/mark.js"), "a needle here")?;
+        // An ignore file that leaves the folder out as well.
+        std::fs::write(dir.join("a/.ignore"), "node_modules/\n")?;
+
+        let without = engine_on(&dir, false)?;
+        assert_eq!(held_by(&without, &dir)?, ["mark.txt"]);
+        assert!(holding(&without, &dir, "needle").is_empty());
+        drop(without);
+
+        let with = engine_with_rules(&[(&dir, lines(&["!node_modules"]))])?;
+        assert_eq!(
+            held_by(&with, &dir)?,
+            [
+                "a/b/node_modules/mark.js",
+                "mark.txt",
+                "node_modules/deeper/mark.js",
+                "node_modules/mark.js",
+            ],
+            "the folder is back wherever it is, also where an ignore file leaves it \
+             out, and the other listed folder is still skipped"
+        );
+        assert_eq!(
+            holding(&with, &dir, "needle"),
+            ["node_modules/deeper/mark.js"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// The owner's case: a file in `~/Library/Preferences`, which no search
+    /// found.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rule_brings_back_library_preferences_at_the_top_of_a_location()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rule-library")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "Library/Preferences/mark.textClipping",
+                "Library/Preferences/deeper/mark.plist",
+                "Library/Preferences/.mark.plist",
+                "Library/Caches/mark.txt",
+                "someone/Library/Preferences/mark.plist",
+            ],
+        )?;
+        std::fs::write(
+            dir.join("Library/Preferences/mark.textClipping"),
+            "a needle here",
+        )?;
+
+        let (without, _) = held(&dir)?;
+        assert_eq!(without, ["mark.txt"]);
+
+        let engine = engine_with_rules(&[(&dir, lines(&["!Library/Preferences"]))])?;
+        assert_eq!(
+            held_by(&engine, &dir)?,
+            [
+                "Library/Preferences/deeper/mark.plist",
+                "Library/Preferences/mark.textClipping",
+                "mark.txt",
+            ],
+            "a line with a slash counts from the top of the location, and a \
+             hidden file in the folder stays out"
+        );
+        assert_eq!(
+            holding(&engine, &dir, "needle"),
+            ["Library/Preferences/mark.textClipping"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_locations_lines_come_after_the_listed_folders_and_the_later_line_wins()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rule-order")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "mark-out.txt",
+                "out/mark.txt",
+                "target/debug/mark.txt",
+                "a/b/target/debug/mark.txt",
+                "a/b/mark-out.txt",
+                "a/out/mark.txt",
+            ],
+        )?;
+        let with = |rules: &[&str]| held_with(&dir, lines(rules)).map(|(paths, _)| paths);
+
+        assert_eq!(
+            with(&["mark-out.txt", "/out"])?,
+            ["a/out/mark.txt", "mark.txt"],
+            "a line leaves out: by name wherever it is, with a slash from the top"
+        );
+        assert_eq!(
+            with(&["*-out.txt", "out/"])?,
+            ["mark.txt"],
+            "`*` is any part of a name, and a slash at the end is no slash in it"
+        );
+        let all = [
+            "a/b/mark-out.txt",
+            "a/b/target/debug/mark.txt",
+            "a/out/mark.txt",
+            "mark-out.txt",
+            "mark.txt",
+            "out/mark.txt",
+            "target/debug/mark.txt",
+        ];
+        assert_eq!(with(&["!**/target/debug"])?, all);
+        let top_only: Vec<&str> = all
+            .into_iter()
+            .filter(|path| *path != "a/b/target/debug/mark.txt")
+            .collect();
+        assert_eq!(with(&["!target/debug"])?, top_only);
+        assert_eq!(
+            with(&["!**/target/debug", "target"])?,
+            [
+                "a/b/mark-out.txt",
+                "a/out/mark.txt",
+                "mark-out.txt",
+                "mark.txt",
+                "out/mark.txt"
+            ],
+            "of two lines for one folder the later one counts"
+        );
+        let unchanged: Vec<&str> = top_only
+            .iter()
+            .copied()
+            .filter(|path| *path != "target/debug/mark.txt")
+            .collect();
+        assert_eq!(
+            with(&[" !target/debug", "!Target/Debug", "# !target/debug", ""])?,
+            unchanged,
+            "a space in front, other capitals, a comment and an empty line do nothing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_watched_location_takes_in_what_comes_to_a_folder_its_rule_brought_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rule-watched")?;
+        make_files(&dir, &["mark.txt", "node_modules/mark.js"])?;
+        let mut rules = LocationRules::default();
+        rules.set(&dir, lines(&["!node_modules"]));
+        let options = EngineOptions {
+            roots: vec![dir.clone()],
+            app_dirs: Vec::new(),
+            db_dir: None,
+            watch: true,
+            search: Default::default(),
+        };
+        let engine = Engine::with_index_rules(options, rules);
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        wait_until("the index is watched", || engine.follow_changes());
+
+        // The last file is in a folder no rule brought back, and tells that
+        // the watcher has been through the others.
+        let new = [
+            "node_modules/mark-new.js",
+            "node_modules/fresh/mark.js",
+            "node_modules/.mark-new.js",
+            "target/debug/mark-new.txt",
+            "mark-last.txt",
+        ];
+        for file in new {
+            make_files(&dir, &[file])?;
+            // In turn, so the watcher has each folder before the next file.
+            if !file.starts_with("target") && !file.contains("/.") {
+                wait_until("the watcher takes the file in", || {
+                    held_by(&engine, &dir).is_ok_and(|paths| paths.iter().any(|p| p == file))
+                });
+            }
+        }
+        let with_new = [
+            "mark-last.txt",
+            "mark.txt",
+            "node_modules/fresh/mark.js",
+            "node_modules/mark-new.js",
+            "node_modules/mark.js",
+        ];
+        assert_eq!(held_by(&engine, &dir)?, with_new);
+        engine.rescan();
+        wait_until("the rescan ends", || !engine.is_scanning());
+        assert_eq!(held_by(&engine, &dir)?, with_new, "a scan holds the same");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn two_locations_keep_their_rules_apart() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("two-rules")?;
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        for location in [&one, &two] {
+            make_files(
+                location,
+                &["mark.txt", "mark-out.txt", "node_modules/mark.js"],
+            )?;
+        }
+
+        let engine = engine_with_rules(&[
+            (&one, lines(&["!node_modules"])),
+            (&two, lines(&["mark-out.txt"])),
+        ])?;
+
+        assert_eq!(
+            held_by(&engine, &one)?,
+            ["mark-out.txt", "mark.txt", "node_modules/mark.js"]
+        );
+        assert_eq!(held_by(&engine, &two)?, ["mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn new_rules_index_their_location_again_and_no_other() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = index_dir("rules-change")?;
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        for location in [&one, &two] {
+            make_files(location, &["mark.txt", "node_modules/mark.js"])?;
+        }
+        // Nothing watches, so only a new index holds a file made from now on.
+        let engine =
+            engine_with_rules(&[(&one, IndexRules::default()), (&two, lines(&["nothing"]))])?;
+        for location in [&one, &two] {
+            make_files(location, &["mark-new.txt"])?;
+        }
+        let rules_of = |own: IndexRules| {
+            let mut rules = engine.index_rules();
+            rules.set(&one, own);
+            rules
+        };
+        let (told, _) = engine.changes();
+
+        engine.set_index_rules(rules_of(lines(&["!node_modules"])));
+
+        assert!(engine.changes().0 > told, "a search on a window is told");
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(
+            held_by(&engine, &one)?,
+            ["mark-new.txt", "mark.txt", "node_modules/mark.js"]
+        );
+        assert_eq!(held_by(&engine, &two)?, ["mark.txt"], "it kept its index");
+        assert_eq!(engine.index_rules_of(&one), lines(&["!node_modules"]));
+        assert_eq!(engine.index_rules_of(&two), lines(&["nothing"]));
+
+        // The same rules again change nothing.
+        make_files(&one, &["mark-newer.txt"])?;
+        let (told, _) = engine.changes();
+        engine.set_index_rules(rules_of(lines(&["!node_modules"])));
+        engine.set_roots(&[one.clone(), two.clone()]);
+        assert_eq!(engine.changes().0, told);
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(
+            held_by(&engine, &one)?,
+            ["mark-new.txt", "mark.txt", "node_modules/mark.js"]
+        );
+
+        // Rules taken away are the rules of a location that has none.
+        engine.set_index_rules(rules_of(IndexRules::default()));
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(
+            held_by(&engine, &one)?,
+            ["mark-new.txt", "mark-newer.txt", "mark.txt"]
+        );
+        assert_eq!(held_by(&engine, &two)?, ["mark.txt"]);
+
+        // A switch is a change of rules like a line.
+        engine.set_index_rules(rules_of(IndexRules {
+            index_hidden_and_ignored: true,
+            ..Default::default()
+        }));
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(
+            held_by(&engine, &one)?,
+            [
+                "mark-new.txt",
+                "mark-newer.txt",
+                "mark.txt",
+                "node_modules/mark.js"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_location_keeps_its_rules_when_every_index_is_made_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rules-kept")?;
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        for location in [&one, &two] {
+            make_files(location, &["mark.txt", "node_modules/mark.js"])?;
+        }
+        let engine = engine_with_rules(&[
+            (&one, lines(&["!node_modules"])),
+            (&two, IndexRules::default()),
+        ])?;
+        let with_rule = ["mark.txt", "node_modules/mark.js"];
+        assert_eq!(held_by(&engine, &one)?, with_rule);
+
+        // A switch of Settings › Search Engine that makes every index anew.
+        engine.set_search_settings(SearchSettings {
+            follow_symlinks: true,
+            ..engine.search_settings()
+        });
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(held_by(&engine, &one)?, with_rule);
+        assert_eq!(held_by(&engine, &two)?, ["mark.txt"]);
+
+        engine.rescan();
+        wait_until("the rescan ends", || !engine.is_scanning());
+        assert_eq!(held_by(&engine, &one)?, with_rule);
+
+        // The locations given again, as Settings gives them after a change.
+        engine.set_roots(&[two.clone(), one.clone()]);
+        assert!(engine.wait_ready(Duration::from_secs(10)));
+        assert_eq!(held_by(&engine, &one)?, with_rule);
+        assert_eq!(held_by(&engine, &two)?, ["mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// The tree for the two switches: something of everything an index
+    /// outside git skips, and a repository inside.
+    fn skipped_of_every_kind(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        make_files(
+            dir,
+            &[
+                "mark.txt",
+                ".mark.txt",
+                ".hidden/mark.txt",
+                "node_modules/mark.js",
+                "a/b/target/debug/mark.txt",
+                "mark-git-ignored.txt",
+                "mark-dot-ignored.txt",
+                "repo/mark.txt",
+                "repo/mark-git-ignored.txt",
+            ],
+        )?;
+        git_init(&dir.join("repo"))?;
+        make_files(dir, &["repo/.git/mark.txt"])?;
+        std::fs::write(dir.join(".gitignore"), "mark-git-ignored.txt\n")?;
+        std::fs::write(dir.join("repo/.gitignore"), "mark-git-ignored.txt\n")?;
+        std::fs::write(dir.join(".ignore"), "mark-dot-ignored.txt\n")?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_location_can_hold_hidden_and_ignored_files() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("switch-hidden")?;
+        skipped_of_every_kind(&dir)?;
+        let (without, _) = held(&dir)?;
+        assert_eq!(without, ["mark.txt", "repo/mark.txt"]);
+
+        let everything = IndexRules {
+            index_hidden_and_ignored: true,
+            ..Default::default()
+        };
+        let (paths, _) = held_with(&dir, everything.clone())?;
+        assert_eq!(
+            paths,
+            [
+                ".hidden/mark.txt",
+                ".mark.txt",
+                "a/b/target/debug/mark.txt",
+                "mark-git-ignored.txt",
+                "mark.txt",
+                "node_modules/mark.js",
+                "repo/mark-git-ignored.txt",
+                "repo/mark.txt",
+            ],
+            "all but what the .ignore file leaves out and what is in .git"
+        );
+        // Without Show Hidden Files a search lists no hidden file, but does
+        // list one with an ordinary name in a hidden folder.
+        let engine = engine_with_rules(&[(&dir, everything.clone())])?;
+        let shown = engine.search(&SearchRequest {
+            query: "mark".into(),
+            limit: 100,
+            files_only: true,
+            ..Default::default()
+        });
+        let hidden: Vec<bool> = [".mark.txt", ".hidden/mark.txt"]
+            .iter()
+            .map(|path| shown.hits.iter().any(|hit| hit.entry.path.ends_with(path)))
+            .collect();
+        assert_eq!(hidden, [false, true]);
+        drop(engine);
+
+        // Its lines still count, to leave out and to bring back.
+        let narrowed = IndexRules {
+            rules: vec!["node_modules".into(), "!mark-dot-ignored.txt".into()],
+            ..everything.clone()
+        };
+        let (paths, _) = held_with(&dir, narrowed)?;
+        assert_eq!(
+            paths,
+            [
+                ".hidden/mark.txt",
+                ".mark.txt",
+                "a/b/target/debug/mark.txt",
+                "mark-dot-ignored.txt",
+                "mark-git-ignored.txt",
+                "mark.txt",
+                "repo/mark-git-ignored.txt",
+                "repo/mark.txt",
+            ]
+        );
+
+        // The price: a location that is a repository has no git status.
+        let (in_repo, in_git) = held(&dir.join("repo"))?;
+        assert!(in_git);
+        assert_eq!(in_repo, ["mark.txt"]);
+        let (in_repo, in_git) = held_with(&dir.join("repo"), everything)?;
+        assert!(!in_git);
+        assert_eq!(in_repo, ["mark-git-ignored.txt", "mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_location_can_stop_following_ignore_files() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("switch-ignore-files")?;
+        skipped_of_every_kind(&dir)?;
+        let no_ignore_files = IndexRules {
+            follow_ignore_files: false,
+            ..Default::default()
+        };
+
+        let (paths, _) = held_with(&dir, no_ignore_files.clone())?;
+        assert_eq!(
+            paths,
+            ["mark-dot-ignored.txt", "mark.txt", "repo/mark.txt"],
+            "only what the .ignore file left out is new"
+        );
+
+        let (paths, _) = held_with(
+            &dir,
+            IndexRules {
+                index_hidden_and_ignored: true,
+                ..no_ignore_files
+            },
+        )?;
+        assert_eq!(
+            paths,
+            [
+                ".hidden/mark.txt",
+                ".mark.txt",
+                "a/b/target/debug/mark.txt",
+                "mark-dot-ignored.txt",
+                "mark-git-ignored.txt",
+                "mark.txt",
+                "node_modules/mark.js",
+                "repo/mark-git-ignored.txt",
+                "repo/mark.txt",
+            ],
+            "with both switches, everything but what is in .git"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// fff-search starts no index by a rule with a NUL character, which
+    /// would leave the location with no index at all.
+    #[test]
+    fn a_location_whose_rules_are_refused_is_indexed_without_them()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("rules-refused")?;
+        make_files(&dir, &["mark.txt", "mark-out.txt", "node_modules/mark.js"])?;
+        let refused = IndexRules {
+            rules: vec!["mark-out.txt".into(), "!node_modules\0".into()],
+            index_hidden_and_ignored: true,
+            follow_ignore_files: false,
+        };
+
+        let engine = engine_with_rules(&[(&dir, refused)])?;
+
+        assert_eq!(engine.status().len(), 1, "the location has an index");
+        assert_eq!(held_by(&engine, &dir)?, ["mark-out.txt", "mark.txt"]);
+        assert_eq!(engine.index_rules_of(&dir), IndexRules::default());
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -10368,10 +11128,11 @@ mod tests {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules: IndexRules::default(),
         };
         assert_eq!(index.pending(), 2, "a saved index and a scan are to come");
         SavedIndexes::new(data.join("indexes")).open(
-            &Key::new(&root, false),
+            &Key::new(&root, false, &IndexRules::default()),
             &index.saved,
             &engine.frecency,
             picker_options(&root, false, &settings),
@@ -10454,9 +11215,10 @@ mod tests {
             saved: SharedFilePicker::default(),
             watches: Arc::default(),
             followed: Arc::default(),
+            rules: IndexRules::default(),
         };
         SavedIndexes::new(data.join("indexes")).open(
-            &Key::new(&root, false),
+            &Key::new(&root, false, &IndexRules::default()),
             &index.saved,
             &saved.frecency,
             picker_options(&root, false, &saved.search_settings()),
@@ -10660,6 +11422,75 @@ mod tests {
         wait_until("a good index replaces it", || {
             fff_search::LayerSnapshot::load(&file).is_ok()
         });
+        let _ = std::fs::remove_dir_all(data.with_file_name(""));
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_saved_under_other_rules_is_not_opened() -> Result<(), Box<dyn std::error::Error>> {
+        let (root, data) = saved_dirs("other-rules")?;
+        save_once(&root, &data);
+        let without_rules = saved_files(&data);
+        let own = lines(&["gone.txt"]);
+        let mut rules = LocationRules::default();
+        rules.set(&root, own.clone());
+        let options = |roots: &[&PathBuf]| EngineOptions {
+            roots: roots.iter().map(|root| root.to_path_buf()).collect(),
+            app_dirs: Vec::new(),
+            db_dir: Some(data.clone()),
+            watch: false,
+            search: Default::default(),
+        };
+        // Whether a launch that indexes the root by `rules` finds a saved
+        // index to answer from.
+        let opens = |rules: &IndexRules| {
+            let held_back = Engine::new(options(&[]));
+            let picker = SharedFilePicker::default();
+            SavedIndexes::new(data.join("indexes")).open(
+                &Key::new(&root, false, rules),
+                &picker,
+                &held_back.frecency,
+                picker_options(&root, false, &SearchSettings::default()),
+            );
+            picker.read().is_ok_and(|picker| picker.is_some())
+        };
+        assert!(opens(&IndexRules::default()));
+        assert!(!opens(&own), "it holds a file the rules leave out");
+
+        let engine = Engine::with_index_rules(options(&[&root]), rules.clone());
+        assert!(
+            !saved_files(&data).contains(&without_rules[0]),
+            "the one saved without the rules went when the root was indexed by them"
+        );
+        wait_until("the scan is saved", || saved_files(&data).len() == 1);
+        let with_rules = saved_files(&data);
+        assert_ne!(with_rules, without_rules);
+        assert_eq!(
+            names(&engine.list(false, None, 0)),
+            ["inner.txt", "kept.txt"]
+        );
+        assert!(opens(&own), "the next launch by the same rules has it");
+        assert!(!opens(&IndexRules::default()));
+
+        // Rules that change while the app runs take the saved index along.
+        engine.set_index_rules(LocationRules::default());
+        assert!(!saved_files(&data).contains(&with_rules[0]));
+        wait_until("the scan is saved", || saved_files(&data).len() == 1);
+        assert_eq!(saved_files(&data), without_rules);
+        drop(engine);
+
+        // Rules that arrive while the roots are held back, as until Full
+        // Disk Access is settled, remove no saved index, and count once the
+        // roots are indexed.
+        let held_back = Engine::new(options(&[]));
+        held_back.set_index_rules(rules);
+        assert_eq!(saved_files(&data), without_rules);
+        held_back.set_roots(std::slice::from_ref(&root));
+        wait_until("the scan ends", || !held_back.is_scanning());
+        assert_eq!(
+            names(&held_back.list(false, None, 0)),
+            ["inner.txt", "kept.txt"]
+        );
         let _ = std::fs::remove_dir_all(data.with_file_name(""));
         Ok(())
     }

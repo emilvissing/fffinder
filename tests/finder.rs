@@ -7,10 +7,11 @@ use common::{Fixture, Open, Ui, cmd, item_id};
 use fffinder::finder::{PickerOptions, QuickLookMode, SearchScope};
 use fffinder::model::Location;
 use fffinder::system::SystemCall;
-use fffinder_core::{KindFilter, SmartFolder, ViewMode};
+use fffinder_core::{IndexRules, KindFilter, LocationRules, SmartFolder, ViewMode};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{Keystroke, TestAppContext};
 use std::path::Path;
+use std::time::Duration;
 
 #[gpui_kit::test]
 fn lists_navigates_and_goes_back(cx: &mut TestAppContext) {
@@ -940,6 +941,35 @@ fn results_show_what_the_index_finds_changed(cx: &mut TestAppContext) {
 /// Whether the window lists an item named `name`.
 fn lists(ui: &Ui, name: &str) -> bool {
     ui.names().iter().any(|listed| listed == name)
+}
+
+#[gpui_kit::test]
+fn results_follow_a_search_locations_new_index_rules(cx: &mut TestAppContext) {
+    let fx = Fixture::new("search-follows-rules");
+    // A folder the index skips until a rule brings it back.
+    std::fs::create_dir_all(fx.path("node_modules")).unwrap();
+    std::fs::write(fx.path("node_modules/atlas-module.js"), "x").unwrap();
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.press(&cmd("f"));
+    ui.type_text("atlas");
+    assert!(!lists(&ui, "atlas-module.js"));
+
+    let engine = ui.engine();
+    let mut rules = LocationRules::default();
+    let brings_back = IndexRules {
+        rules: vec!["!node_modules".into()],
+        ..Default::default()
+    };
+    rules.set(&fx.dir, brings_back);
+    engine.set_index_rules(rules);
+    assert!(engine.wait_ready(Duration::from_secs(20)));
+    ui.look_for_changes(2);
+    assert!(lists(&ui, "atlas-module.js"), "{:?}", ui.names());
+
+    engine.set_index_rules(LocationRules::default());
+    assert!(engine.wait_ready(Duration::from_secs(20)));
+    ui.look_for_changes(2);
+    assert!(!lists(&ui, "atlas-module.js"), "{:?}", ui.names());
 }
 
 #[gpui_kit::test]

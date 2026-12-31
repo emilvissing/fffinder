@@ -313,7 +313,7 @@ Name sorting is natural, so `file2` comes before `file10`. Date Modified, Date C
 
 The folder sort is saved. A search has its own sort, which starts at Relevance and isn't saved. When a search finds more than it lists (the `+` in the status bar), sorting it by anything else searches again and lists the first of every match in that order: by Size the largest of them all, not the largest of the ones that were listed. Unquoted words match loosely, so a search with them is sorted among the items that have every word in their name, and only when the list is made up of such items and more of them match than fit. A list with anything else in it stays the best matches, in the new order, and isn't searched again: the names with the words don't fill it, or it has a file you opened from this search before, which ranks first wherever the words are in its path. So does the list for a word with a line suffix, as in `main.rs:42`, and for a folder name typed alone, as in `src/`. A sort looks at up to 20,000 matches in each search location, and at up to 2,000 more that match as well as the last of those. What has to be read from the disk for it, Date Created, Date Last Opened, and a folder's Date Modified, is read for the 5,000 best-ranked. A contents search sorts only the files it lists.
 
-**Show Hidden Files** (Cmd+Shift+.) shows dot files and other hidden items in folders. It is also in the empty-space menu and the View menu, and in Settings. Searches find hidden files only when the search location is in a git repository, because that is what fff-search indexes. See [What the index skips](#what-the-index-skips).
+**Show Hidden Files** (Cmd+Shift+.) shows dot files and other hidden items in folders. It is also in the empty-space menu and the View menu, and in Settings. Searches find hidden files only when the search location is in a git repository, because that is what fff-search indexes, or when the location's [index rules](#index-rules) say to index them. See [What the index skips](#what-the-index-skips).
 
 ## Groups
 
@@ -391,7 +391,7 @@ fffinder saves the index of each search location on disk when its scan ends and 
 
 ### What the index skips
 
-fff-search decides what goes into the index, and no setting changes it. What it skips depends on whether the search location is in a git repository, at its top or in any folder of it.
+fff-search decides what goes into the index. This section is about a search location with no rules of its own, which every location is until you give it some: [Index rules](#index-rules) change what the index of one location holds. What the index skips depends on whether the search location is in a git repository, at its top or in any folder of it.
 
 In a search location that is in no git repository, the index skips:
 
@@ -424,7 +424,62 @@ fffinder is now built on the second of fff-search's two walkers, zlob. Up to ver
 
 On Windows, by fff-search's sources, there are two more: a file or folder that has the hidden attribute but no dot at the start of its name is indexed now, and **Follow symbolic links** no longer goes into linked folders or junctions. Nobody has tried either on Windows yet.
 
-A folder outside every search location gets its own temporary index when you search it, with the same rules, so a git repository searched that way includes its hidden files.
+A folder outside every search location gets its own temporary index when you search it, with the same rules, so a git repository searched that way includes its hidden files. No location's [index rules](#index-rules) count for it.
+
+### Index rules
+
+A search location can have rules of its own for what its index holds: to bring back a folder the index skips, to leave something out, or to index hidden and ignored files as well. Settings has no controls for them yet. Until it does, you set them by hand in `index_rules.json` in the settings folder, beside `settings.json` (see [Files, folders, and environment variables](#files-folders-and-environment-variables)). fffinder reads that file and never writes it. There is none until you make one, and a location that isn't in it is indexed as [What the index skips](#what-the-index-skips) says.
+
+This file brings `Library/Preferences` back into the index of a home folder:
+
+```json
+{
+  "locations": {
+    "/Users/me": {
+      "rules": ["!Library/Preferences"]
+    }
+  }
+}
+```
+
+Each entry under `locations` has the path of a search location as its name, written as it is in `search_roots` in [settings.json](#settingsjson), capitals included. A slash at the end makes no difference. On Windows, write each backslash twice, as JSON asks. An entry for a folder that is no search location does nothing until the folder is one. That goes for a folder inside a search location too: it is indexed as part of that location, by that location's rules.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `rules` | `[]` | Lines as in a `.gitignore`. Each leaves a folder or file out of the index, or with `!` in front brings back one the index would skip. |
+| `index_hidden_and_ignored` | `false` | `true` also indexes hidden files and folders, what `.gitignore` files exclude, and the folders in the table of [What the index skips](#what-the-index-skips). The location then has no git status. |
+| `follow_ignore_files` | `true` | `false` also indexes what the `.ignore` files in the location exclude. |
+
+How a line of `rules` is read:
+
+- A line with a slash in it counts from the top of the location: `!Library/Preferences` is the `Library/Preferences` directly in the location and no other. When the location is `/Users` or the whole disk, that line matches nothing.
+- A line without a slash is a name, and matches it wherever it is: `!node_modules` brings back every `node_modules` in the location. A slash at the start or at the end doesn't count as one in it: `/build` is `build` at the top of the location only, and `build/` is every folder named `build`.
+- `**/` in front makes a line with a slash match wherever it is: `!**/Library/Preferences` brings back every user's when the location is `/Users`.
+- `*` stands for any part of a name: `*.iso` leaves out every disk image.
+- Folders in a line are separated by `/` on every system. On Windows that is by fff-search's sources: nobody has tried rules there yet.
+- A later line wins over an earlier one. Your lines come after fffinder's own rules for the folders in the table, so `!target/debug` wins over the rule that skips it.
+- A line wins over the `.gitignore` and `.ignore` files in the location as well: `!node_modules` also brings back a `node_modules` that a project's own ignore file excludes.
+- A folder that is brought back comes with what is in it, also what is put there later. What the index skips wherever it is stays out in there too: hidden files and folders, and a `node_modules` in it unless a line brings that back as well.
+
+What a line can't do:
+
+- Bring back a hidden file or folder, one whose name starts with a dot, or anything inside one. In a location outside git those are skipped before any rule is asked. With `!Library/Preferences`, the file `.GlobalPreferences.plist` in that folder stays out. Only `index_hidden_and_ignored` brings hidden items in.
+- Match a name in other capitals. `!library/preferences` does nothing, also on a disk that opens the folder by either name.
+- Start with a space: such a line does nothing. A space at the end is dropped, an empty line does nothing, and a line that starts with `#` is a comment.
+- Bring back a folder by naming the folder above it or something in it. `!Library`, `!Library/Preferences/**`, and `!Library/Preferences/com.apple.finder.plist` all leave `Library/Preferences` skipped. Name the skipped folder itself.
+- Hold a NUL character. fff-search starts no index by such a line, so fffinder then indexes the location as one without rules, switches included.
+- Tell you that it matched nothing. A line that is wrong and a line with nothing to do look the same.
+
+What the two switches bring in, and what they cost:
+
+- `index_hidden_and_ignored` set to `true` is the way to have a search find every file in a location. The index then holds hidden files and folders, what `.gitignore` files exclude, in the location and in every repository inside it, and the folders in the table. It still leaves out `.git` folders, what `.ignore` files exclude, and what your own `rules` leave out. fff-search can only do this by taking no notice of git in that location, so the location has no git status: the Git column stays blank for its files, `git:modified`, `git:untracked`, and `git:staged` find nothing in it, `git:clean` finds every file in it, as in a location that is in no repository, and **Rank recent git changes higher** does nothing there. The index also grows, in a home folder by all its caches, `node_modules` and build folders, which takes memory, makes the scan longer, and gives the watcher more to follow. Nobody has measured that on a real home folder yet. In search results a hidden file shows only with Show Hidden Files on, but a file with an ordinary name inside a hidden folder is listed either way.
+- `follow_ignore_files` set to `false` makes the `.ignore` files in the location count for nothing. It changes nothing else: hidden files, what `.gitignore` files exclude, and the folders in the table stay out unless the other switch is on.
+
+fffinder reads the file when it starts and again each time it opens a new window or tab, as it does `settings.json`. A location whose rules have changed is then indexed again from nothing by the new ones, and the other locations keep their index. Its saved index was made by the old rules and is deleted, so until the new scan ends a search finds nothing in that location; a search that is on screen runs again by itself. **Rescan** keeps a location's rules, and so do the switches in [Settings › Search engine](#search-engine). Removing a location in Settings leaves its entry in the file, where it waits for the folder to be a location again.
+
+If the file can't be read as JSON of this shape, and one comma too many is enough, fffinder uses nothing of it: at launch every location is indexed without rules, and while fffinder runs the rules stay as they were. It says so only in its log, which no window shows yet. A field whose name is misspelt is passed over without a word. So check what an edit did: `fff status` in Nushell (see [The fff Nushell module](#the-fff-nushell-module)) lists each location with the rules it is indexed by, under `index_rules`, and with its file count.
+
+An fffinder from before the rules, 0.6.0 or older, doesn't know the file and indexes every location without rules. Version 0.6.0 also deletes the saved index of a location that has rules when it starts, which costs the next launch of this version one scan before searches are complete.
 
 ## Recents
 
@@ -1050,6 +1105,8 @@ On macOS the list ends with an **Applications** row. Its switch (on by default) 
 - **Reset** goes back to the defaults: your home folder, and on macOS the Applications switch on.
 - **Rescan** rebuilds the index.
 
+A search location can also have rules of its own for what its index holds, such as a rule that brings back `Library/Preferences`. Settings has no controls for them yet: see [Index rules](#index-rules).
+
 ### Search engine
 
 These are fff-search's options. Each change applies and saves right away.
@@ -1117,7 +1174,7 @@ Every tab and window shows a change to a setting at once, with these exceptions,
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `search_roots` | Home | Folders indexed for "This Computer" searches. |
+| `search_roots` | Home | Folders indexed for "This Computer" searches, as a list of paths. A location's [index rules](#index-rules) are in a file of their own, so this list stays one that an older fffinder reads. |
 | `search_apps` | `true` on macOS | Find apps by name from the app folders without indexing them (the Applications row in [Search locations](#search-locations)). |
 | `favorites` | The standard folders that exist | Sidebar Favorites, in order. |
 | `show_hidden` | `false` | Show hidden files in folders. |
@@ -1201,7 +1258,7 @@ The module finds the app through `$env.FFFINDER_BIN`, then `PATH`, then `/Applic
 | `fff files [query]` | Every indexed file, or those whose names fuzzy-match. `--limit (-l)`. Returns `name`, `size`, `modified`, `path`, `root`. |
 | `fff dirs [query]` | Every indexed folder, or those that match. `--limit (-l)`. |
 | `fff search ...pattern` | Content search; a line matching any pattern counts. `--regex (-r)`, `--fuzzy (-f)`, `--context (-C)`, `--before (-B)`, `--after (-A)`, `--scope (-s)`, `--here`, `--limit (-l)` (default 200). Returns `path`, `line_number`, `column`, `line`, and `context` when asked. |
-| `fff status` | The index: locations, file and folder counts, and whether it is scanning. |
+| `fff status` | The index: locations, file and folder counts, whether it is scanning, and the [index rules](#index-rules) each location is indexed by. |
 | `fff watch [pattern]` | Streams file changes from the index. `--ignore (-i)` globs or path prefixes, and `--timeout (-t)` or `--max-events (-n)`; one of the two is required. |
 | `fff selection` | What is selected in the front window. `--all (-a)` returns everything it shows. |
 | `fff show` | Shows piped paths, `ls` or `glob` output, or any table with a `path` or `name` column in the window, like a search. `--title (-t)` names the results. |
@@ -1238,7 +1295,7 @@ http get --unix-socket $sock 'http://localhost/v1/find?query=readme&limit=5'
 | Settings | `~/Library/Application Support/fffinder` | `~/.config/fffinder` | `%APPDATA%\fffinder` |
 | Data | `~/Library/Application Support/fffinder` | `$XDG_DATA_HOME/fffinder`, else `~/.local/share/fffinder` | `%LOCALAPPDATA%\fffinder` |
 
-The settings folder holds `settings.json`, `actions.nu`, and `window.json`, which records where the last window was. It also holds `settings.bad.json` if a settings file ever couldn't be read; see [settings.json](#settingsjson). The data folder holds:
+The settings folder holds `settings.json`, `actions.nu`, `window.json`, which records where the last window was, and `index_rules.json` once you make it (see [Index rules](#index-rules)). It also holds `settings.bad.json` if a settings file ever couldn't be read; see [settings.json](#settingsjson). The data folder holds:
 
 - `run/`: the socket and `server.json`, removed on a normal quit.
 - `gui/`: the frecency and search-history databases that rank Recents and repeat searches, and `indexes/`, the saved index of each search location (about 25 MB for 260,000 files). They hold file names, sizes, and dates, not contents, and only you can read them. Deleting them only makes the next launch wait for its scan.

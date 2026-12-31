@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fffinder::server::{self, Endpoint, Options, UiRequest, client};
-use fffinder_core::{Engine, EngineOptions};
+use fffinder_core::{Engine, EngineOptions, IndexRules, LocationRules};
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -92,7 +92,8 @@ fn paths(rows: &Value) -> Vec<String> {
 #[test]
 fn answers_index_queries_over_a_unix_socket() {
     let fx = Fixture::new("unix");
-    let server = server::start_with(fx.engine(false), None, fx.options(false)).unwrap();
+    let engine = fx.engine(false);
+    let server = server::start_with(engine.clone(), None, fx.options(false)).unwrap();
     let endpoint = client::discover_in(&fx.options(false).run_dir).unwrap();
     assert_eq!(endpoint, server.endpoint);
     assert!(matches!(endpoint, Endpoint::Unix(_)));
@@ -102,6 +103,28 @@ fn answers_index_queries_over_a_unix_socket() {
     assert_eq!(status["files"], 3);
     assert_eq!(status["roots"].as_array().unwrap().len(), 1);
     assert!(status["dirs"].as_u64().unwrap() >= 2, "{status}");
+    assert_eq!(
+        status["roots"][0]["index_rules"],
+        json!({"rules": [], "index_hidden_and_ignored": false, "follow_ignore_files": true}),
+        "a location without rules of its own"
+    );
+    let mut rules = LocationRules::default();
+    let own = IndexRules {
+        rules: vec!["notes.txt".into()],
+        follow_ignore_files: false,
+        ..Default::default()
+    };
+    rules.set(&fx.tree(), own);
+    engine.set_index_rules(rules);
+    assert!(engine.wait_ready(Duration::from_secs(20)));
+    let status = get(&endpoint, "/v1/status");
+    assert_eq!(
+        status["roots"][0]["index_rules"],
+        json!({"rules": ["notes.txt"], "index_hidden_and_ignored": false, "follow_ignore_files": false})
+    );
+    assert_eq!(status["files"], 2);
+    engine.set_index_rules(LocationRules::default());
+    assert!(engine.wait_ready(Duration::from_secs(20)));
 
     let found = get(&endpoint, "/v1/find?query=atlas");
     let rows = found.as_array().unwrap();

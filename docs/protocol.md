@@ -47,10 +47,13 @@ Paths are always absolute; clients compute relative paths themselves. `size` is 
   "app": "fffinder", "version": "0.6.0", "protocol": 1, "pid": 4242,
   "watch": true, "scanning": false, "finishing": false, "files": 672643, "dirs": 91420,
   "roots": [
-    {"path": "/Users/me", "scanning": false, "finishing": false, "files": 264824, "dirs": 40122, "git_repo": false}
+    {"path": "/Users/me", "scanning": false, "finishing": false, "files": 264824, "dirs": 40122, "git_repo": false,
+     "index_rules": {"rules": ["!Library/Preferences"], "index_hidden_and_ignored": false, "follow_ignore_files": true}}
   ]
 }
 ```
+
+`index_rules` is what the location's index was started with: the location's own rules from `index_rules.json` (see [Index rules](manual.md#index-rules)), or the ones shown for a location that has none. `git_repo` is false for a location with `index_hidden_and_ignored`, also when it is in a repository.
 
 `scanning` is true while a location's index is being built. Its results are incomplete then, or come from the index saved by the last run, which can be out of date. `finishing` is true after the scan, while fff-search still reads each file once to flag binaries; searches are complete then, but the CPU is busy.
 

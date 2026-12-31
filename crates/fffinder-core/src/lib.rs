@@ -11,6 +11,7 @@ pub mod entry;
 pub mod folder_views;
 pub mod format;
 pub mod grouping;
+pub mod index_rules;
 pub mod info;
 pub mod kind;
 pub mod listing;
@@ -34,5 +35,6 @@ pub use engine::{
 };
 pub use entry::FileEntry;
 pub use grouping::GroupKey;
+pub use index_rules::{IndexRules, LocationRules};
 pub use kind::{FileKind, KindFilter};
 pub use listing::{SortKey, SortOrder};

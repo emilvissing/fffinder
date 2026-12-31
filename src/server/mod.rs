@@ -359,6 +359,7 @@ fn status(engine: &Engine) -> Answer {
             "files": r.indexed_files,
             "dirs": r.indexed_dirs,
             "git_repo": r.git_repo,
+            "index_rules": engine.index_rules_of(&r.path),
         })).collect::<Vec<_>>(),
     }))
 }

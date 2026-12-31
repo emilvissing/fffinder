@@ -6,10 +6,12 @@
 //! the fields that changed, shows the shared ones to every other browser, and
 //! saves. So a browser can never write an old value over a newer one.
 
+use crate::finder::AppState;
 use fffinder_core::config::config_path;
 use fffinder_core::folder_views::FolderViews;
+use fffinder_core::index_rules::index_rules_path;
 use fffinder_core::listing::SortOrder;
-use fffinder_core::{Config, ViewMode};
+use fffinder_core::{Config, LocationRules, ViewMode};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,6 +32,8 @@ pub struct Settings {
     folder_views: FolderViews,
     views_unsaved: bool,
     views_task: Task<()>,
+    /// Hands the index rules read from their file to the engine.
+    rules_task: Task<()>,
     _quit: Subscription,
 }
 
@@ -58,6 +62,7 @@ pub fn entity(cx: &mut App) -> Entity<Settings> {
             folder_views: FolderViews::load(),
             views_unsaved: false,
             views_task: Task::ready(()),
+            rules_task: Task::ready(()),
             // A change made just before quitting hasn't been written yet.
             _quit: cx.on_app_quit(|this: &mut Settings, _| {
                 this.save_now();
@@ -145,9 +150,15 @@ impl Settings {
     /// Take what changed in the file since this app last read or wrote it,
     /// such as a hand edit or a `--pick` run. Changes this app hasn't written
     /// yet are newer than the file, so with any of those it waits for the next
-    /// time. A file that can't be read leaves everything as it is.
+    /// time. A file that can't be read leaves everything as it is. The index
+    /// rules are read again too: this app never changes those, so its own
+    /// unwritten changes don't make them wait.
     pub(crate) fn reread_file(&mut self, cx: &mut Context<Self>) {
-        if !self.persist || self.config != self.saved {
+        if !self.persist {
+            return;
+        }
+        self.reread_index_rules(cx);
+        if self.config != self.saved {
             return;
         }
         let Some(file) = Config::read_from(&config_path()) else {
@@ -158,6 +169,26 @@ impl Settings {
             self.saved = file;
             cx.notify();
         }
+    }
+
+    /// Have the engine index by the rules that are in their file now, such
+    /// as after a hand edit, off the window's thread. The engine indexes a
+    /// search location again only when its own rules changed. A file that
+    /// can't be read leaves the rules as they are.
+    fn reread_index_rules(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = cx.try_global::<AppState>().map(|app| app.engine.clone()) else {
+            return;
+        };
+        let earlier = std::mem::replace(&mut self.rules_task, Task::ready(()));
+        self.rules_task = cx.background_spawn(async move {
+            // One read after the other, so the rules read last are the ones
+            // the engine ends up with.
+            earlier.await;
+            match LocationRules::read_from(&index_rules_path()) {
+                Ok(rules) => engine.set_index_rules(rules),
+                Err(err) => log::warn!("{err}"),
+            }
+        });
     }
 
     /// The view and sort last chosen in `folder`, if any.

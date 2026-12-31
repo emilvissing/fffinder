@@ -1,7 +1,7 @@
-//! What the app reads from and writes to its files: `settings.json` and
-//! `window.json`. These tests turn writing on, which the other UI tests never
-//! do. Each test program has a settings folder of its own, so only the tests
-//! in this file share one, and they take turns.
+//! What the app reads from and writes to its files: `settings.json`,
+//! `index_rules.json` and `window.json`. These tests turn writing on, which
+//! the other UI tests never do. Each test program has a settings folder of
+//! its own, so only the tests in this file share one, and they take turns.
 
 mod common;
 
@@ -9,12 +9,14 @@ use common::{Fixture, Open, Ui, cmd};
 use fffinder::finder::{AppState, PickerOptions};
 use fffinder::model::Location;
 use fffinder::settings;
-use fffinder_core::Config;
 use fffinder_core::config::{WindowPlacement, config_path};
+use fffinder_core::index_rules::index_rules_path;
+use fffinder_core::{Config, Engine, IndexRules, LocationRules, SearchRequest};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Pixels, TestAppContext, VisualTestContext, px, size,
 };
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -126,6 +128,56 @@ fn a_new_tab_picks_up_a_hand_edited_nu_path(cx: &mut TestAppContext) {
         ..settings_file()
     };
     restored.save_to(&config_path()).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_new_tab_picks_up_hand_edited_index_rules(cx: &mut TestAppContext) {
+    let _turn = take_turn();
+    let fx = Fixture::new("hand-edit-rules");
+    // A folder the index skips until a rule brings it back.
+    std::fs::create_dir_all(fx.path("node_modules")).unwrap();
+    std::fs::write(fx.path("node_modules/quarterly.js"), "1").unwrap();
+    let mut ui = open_writing(cx, &fx.dir);
+    let engine = ui.engine();
+    let found = |engine: &Engine| {
+        assert!(engine.wait_ready(Duration::from_secs(20)));
+        let request = SearchRequest {
+            query: "quarterly".into(),
+            limit: 10,
+            ..Default::default()
+        };
+        engine.search(&request).hits.len()
+    };
+    assert_eq!(found(&engine), 0);
+
+    let mut rules = LocationRules::default();
+    let brings_back = IndexRules {
+        rules: vec!["!node_modules".into()],
+        ..Default::default()
+    };
+    rules.set(&fx.dir, brings_back);
+    rules.save().unwrap();
+    ui.press(&cmd("t"));
+    ui.settle();
+
+    assert_eq!(engine.index_rules(), rules);
+    assert_eq!(found(&engine), 1, "the location was indexed again by them");
+
+    std::fs::write(index_rules_path(), "{ a typo").unwrap();
+    ui.press(&cmd("t"));
+    ui.settle();
+    assert_eq!(
+        engine.index_rules(),
+        rules,
+        "a file that can't be read leaves the rules as they are"
+    );
+
+    // The file is the next test's too, and none is no rules.
+    std::fs::remove_file(index_rules_path()).unwrap();
+    ui.press(&cmd("t"));
+    ui.settle();
+    assert_eq!(engine.index_rules(), LocationRules::default());
+    assert_eq!(found(&engine), 0);
 }
 
 #[gpui_kit::test]

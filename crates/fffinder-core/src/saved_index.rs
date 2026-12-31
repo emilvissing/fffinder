@@ -1,6 +1,7 @@
 //! Indexes saved on disk, so a search right after launch has the last
 //! session's index to look through while fff-search walks the folders again.
 
+use crate::index_rules::IndexRules;
 use fff_search::file_picker::FilePicker;
 use fff_search::{
     Error, FilePickerOptions, LayerSnapshot, SESSION_LAYER, SharedFilePicker, SharedFrecency,
@@ -34,14 +35,30 @@ pub fn stable_name<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> String {
 }
 
 /// Names a root's saved index. It covers what decides which files the index
-/// holds, so an index saved for other options is never read back.
+/// holds, so an index saved for other options or other rules is never read
+/// back.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Key(String);
 
 impl Key {
-    pub(crate) fn new(root: &Path, follow_symlinks: bool) -> Key {
-        let root = root.as_os_str().as_encoded_bytes();
-        Key(stable_name(root.iter().chain(&[u8::from(follow_symlinks)])))
+    pub(crate) fn new(root: &Path, follow_symlinks: bool, rules: &IndexRules) -> Key {
+        let mut named = root.as_os_str().as_encoded_bytes().to_vec();
+        named.push(u8::from(follow_symlinks));
+        // A root without rules keeps the name it had before there were any,
+        // so the index an earlier fffinder saved for it is still its own.
+        if *rules != IndexRules::default() {
+            let switches = u8::from(rules.index_hidden_and_ignored)
+                | u8::from(!rules.follow_ignore_files) << 1;
+            // Neither a path nor a rule an index is started with holds a
+            // NUL, so one ends each part, and the byte after the first is
+            // never one.
+            named.extend([0, 1 + switches]);
+            for rule in &rules.rules {
+                named.extend(rule.as_bytes());
+                named.push(0);
+            }
+        }
+        Key(stable_name(&named))
     }
 }
 
@@ -188,10 +205,54 @@ mod tests {
 
     #[test]
     fn a_key_covers_the_root_and_its_options() {
-        let key = Key::new(Path::new("/a"), false);
-        assert_eq!(key, Key::new(Path::new("/a"), false));
-        assert_ne!(key, Key::new(Path::new("/b"), false));
-        assert_ne!(key, Key::new(Path::new("/a"), true));
+        let none = IndexRules::default();
+        let key = Key::new(Path::new("/a"), false, &none);
+        assert_eq!(key, Key::new(Path::new("/a"), false, &none));
+        assert_ne!(key, Key::new(Path::new("/b"), false, &none));
+        assert_ne!(key, Key::new(Path::new("/a"), true, &none));
+    }
+
+    #[test]
+    fn a_key_covers_the_rules_and_without_any_is_the_one_it_was() {
+        let key = |follow, rules: &IndexRules| Key::new(Path::new("/a"), follow, rules);
+        let none = IndexRules::default();
+        // What fffinder 0.6.0 named the index of `/a`.
+        assert_eq!(key(false, &none), Key(stable_name(b"/a\0")));
+        assert_eq!(key(true, &none), Key(stable_name(b"/a\x01")));
+
+        let lines = |lines: &[&str]| IndexRules {
+            rules: lines.iter().map(|line| line.to_string()).collect(),
+            ..Default::default()
+        };
+        let all = [
+            none.clone(),
+            lines(&["!node_modules"]),
+            lines(&["!node_modules", "build"]),
+            // A later line wins, so the order is part of the rules.
+            lines(&["build", "!node_modules"]),
+            lines(&["!node_modulesbuild"]),
+            lines(&[""]),
+            IndexRules {
+                index_hidden_and_ignored: true,
+                ..Default::default()
+            },
+            IndexRules {
+                follow_ignore_files: false,
+                ..Default::default()
+            },
+            IndexRules {
+                index_hidden_and_ignored: true,
+                follow_ignore_files: false,
+                ..Default::default()
+            },
+        ];
+        for (ix, rules) in all.iter().enumerate() {
+            assert_eq!(key(false, rules), key(false, &rules.clone()));
+            assert_ne!(key(false, rules), key(true, rules), "{rules:?}");
+            for other in &all[ix + 1..] {
+                assert_ne!(key(false, rules), key(false, other), "{rules:?} {other:?}");
+            }
+        }
     }
 
     #[test]
