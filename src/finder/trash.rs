@@ -250,10 +250,36 @@ impl Finder {
     ) {
         self.focus_before_dialog(window, cx);
         let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        // Return is the question's own OK, and Space is nothing, while no
+        // button has the keyboard. The kit gives it to the first button,
+        // Cancel, unless something in the dialog has it already, so a node
+        // of no size takes it: a key it does nothing with is left to the
+        // dialog, as Return is, and Tab goes on from it to the buttons. In
+        // the icon's place it comes before them and moves nothing.
+        let question = cx.focus_handle();
+        let first = std::cell::Cell::new(true);
+        window.open_alert_dialog(cx, move |alert, window, cx| {
+            if first.replace(false) {
+                question.focus(window, cx);
+            }
             let (view, job) = (view.clone(), job.clone());
             alert
                 .confirm()
+                .icon(
+                    div()
+                        .absolute()
+                        .size_0()
+                        .track_focus(&question)
+                        // A menu's entry is chosen as Return goes down, so
+                        // the key can still be down when the question shows,
+                        // and comes again as a repeat. That is no answer to
+                        // a question about what can't be undone.
+                        .on_key_down(|event, _, cx| {
+                            if event.is_held && event.keystroke.key == "enter" {
+                                cx.stop_propagation();
+                            }
+                        }),
+                )
                 .title(title.clone())
                 .description("You can’t undo this.")
                 .ok_text(ok)

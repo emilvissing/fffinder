@@ -6,7 +6,7 @@ mod common;
 use common::{Fixture, Open, Ui, at, cmd, item_id};
 use fffinder::actions::*;
 use gpui_kit::Action as _;
-use gpui_kit::{Modifiers, TestAppContext};
+use gpui_kit::{InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext};
 
 #[gpui_kit::test]
 fn copy_and_paste_files(cx: &mut TestAppContext) {
@@ -796,6 +796,44 @@ fn trash_puts_back_and_empties(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn return_confirms_empty_trash_and_escape_cancels(cx: &mut TestAppContext) {
+    let fx = Fixture::new("trash-empty-keys");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let in_trash = |name: &str| common::trash_dir(&fx.dir).join(name);
+    let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
+    ui.select("notes.txt");
+    ui.press(&cmd("backspace"));
+    assert!(in_trash("notes.txt").exists());
+
+    // The question opens with the keyboard on neither button, so Return is
+    // its Empty Trash.
+    ui.press(&cmd("shift-backspace"));
+    assert!(ui.dialog_open());
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+    assert!(!in_trash("notes.txt").exists(), "Return empties the Trash");
+    assert!(ui.files_focused());
+
+    ui.select("Budget.csv");
+    ui.press(&cmd("backspace"));
+    ui.press(&cmd("shift-backspace"));
+    ui.press("escape");
+    assert!(!ui.dialog_open(), "Escape cancels");
+    assert!(in_trash("Budget.csv").exists());
+    assert!(ui.files_focused());
+
+    // Space presses no button, since none has the keyboard.
+    ui.press(&cmd("shift-backspace"));
+    assert!(!on(&mut ui, "cancel") && !on(&mut ui, "ok"));
+    ui.press("space");
+    assert!(ui.dialog_open(), "Space doesn't answer the question");
+    assert!(in_trash("Budget.csv").exists());
+    ui.click("cancel");
+    assert!(!ui.dialog_open());
+    assert!(in_trash("Budget.csv").exists());
+}
+
+#[gpui_kit::test]
 fn the_trash_empties_with_its_groups_collapsed(cx: &mut TestAppContext) {
     let fx = Fixture::new("trash-collapsed");
     let mut ui = Ui::open(cx, &fx.dir);
@@ -889,6 +927,130 @@ fn delete_immediately_asks_first(cx: &mut TestAppContext) {
         !common::trash_dir(&fx.dir).join("notes.txt").exists(),
         "not in the Trash"
     );
+}
+
+#[gpui_kit::test]
+fn return_confirms_delete_immediately_and_escape_cancels(cx: &mut TestAppContext) {
+    let fx = Fixture::new("delete-now-keys");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
+
+    // The question opens with the keyboard on neither button, so Return is
+    // its Delete.
+    ui.select("notes.txt");
+    ui.press(&cmd("alt-backspace"));
+    assert!(ui.dialog_open());
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+    assert!(!fx.path("notes.txt").exists(), "Return deletes");
+    assert!(
+        !common::trash_dir(&fx.dir).join("notes.txt").exists(),
+        "not in the Trash"
+    );
+    assert!(ui.files_focused());
+
+    ui.select("Budget.csv");
+    ui.press(&cmd("alt-backspace"));
+    ui.press("escape");
+    assert!(!ui.dialog_open(), "Escape cancels");
+    assert!(fx.path("Budget.csv").exists());
+    assert!(ui.files_focused());
+
+    // Space presses no button, since none has the keyboard.
+    ui.press(&cmd("alt-backspace"));
+    assert!(!on(&mut ui, "cancel") && !on(&mut ui, "ok"));
+    ui.press("space");
+    assert!(ui.dialog_open(), "Space doesn't answer the question");
+    assert!(fx.path("Budget.csv").exists());
+
+    // Tab goes to Cancel and on to Delete, where each takes Return and
+    // Space as its own.
+    ui.press("tab");
+    assert!(on(&mut ui, "cancel"));
+    ui.press("enter");
+    assert!(!ui.dialog_open(), "Return on Cancel cancels");
+    assert!(fx.path("Budget.csv").exists());
+    ui.press(&cmd("alt-backspace"));
+    ui.press("tab");
+    ui.press("tab");
+    assert!(on(&mut ui, "ok"));
+    ui.press("space");
+    assert!(!ui.dialog_open());
+    assert!(!fx.path("Budget.csv").exists(), "Space on Delete deletes");
+}
+
+/// Send `key` going down, as the system does once when it is pressed and
+/// then again and again, each a `repeat`, for as long as it is held.
+fn key_goes_down(ui: &mut Ui, key: &str, repeat: bool) {
+    let keystroke = ui
+        .cx
+        .update(|cx| Keystroke::parse_with_os(key, cx.platform_info().os))
+        .expect("a key");
+    let down = KeyDownEvent {
+        keystroke,
+        is_held: repeat,
+        prefer_character_input: false,
+    };
+    ui.window(|window, cx| {
+        window.dispatch_event(down.to_platform_input(), cx);
+    });
+    ui.settle();
+}
+
+/// Let go of `key`.
+fn key_goes_up(ui: &mut Ui, key: &str) {
+    let keystroke = ui
+        .cx
+        .update(|cx| Keystroke::parse_with_os(key, cx.platform_info().os))
+        .expect("a key");
+    ui.window(|window, cx| {
+        window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    ui.settle();
+}
+
+#[gpui_kit::test]
+fn a_return_held_down_from_the_menu_doesnt_answer_the_question(cx: &mut TestAppContext) {
+    let fx = Fixture::new("delete-now-held");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let in_trash = common::trash_dir(&fx.dir).join("notes.txt");
+    ui.select("notes.txt");
+    ui.press(&cmd("backspace"));
+    ui.click("trash");
+
+    // Return chooses a menu's entry as the key goes down, so the question
+    // is there while the key is still down, and gets its repeats. They
+    // answer nothing: the item is in the Trash when the key is let go.
+    ui.right_click(item_id("tile", &in_trash));
+    assert_eq!(
+        ui.menu_labels().last().map(String::as_str),
+        Some("Delete Immediately…")
+    );
+    ui.press("up");
+    key_goes_down(&mut ui, "enter", false);
+    assert!(ui.dialog_open());
+    key_goes_down(&mut ui, "enter", true);
+    key_goes_down(&mut ui, "enter", true);
+    key_goes_up(&mut ui, "enter");
+    assert!(ui.dialog_open(), "a Return that repeats is no answer");
+    assert!(in_trash.exists());
+    ui.press("escape");
+    assert!(!ui.dialog_open());
+
+    // The same from Empty Trash… in the menu of the empty space, and then a
+    // press of its own empties the Trash.
+    ui.right_click_at("content", at(600., 400.));
+    assert_eq!(ui.menu_labels(), ["Empty Trash…"]);
+    ui.press("down");
+    key_goes_down(&mut ui, "enter", false);
+    assert!(ui.dialog_open());
+    key_goes_down(&mut ui, "enter", true);
+    key_goes_up(&mut ui, "enter");
+    assert!(ui.dialog_open(), "a Return that repeats is no answer");
+    assert!(in_trash.exists());
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+    assert!(!in_trash.exists(), "Return empties the Trash");
 }
 
 // ----- what leaves the disk leaves the index ----------------------------------------------
