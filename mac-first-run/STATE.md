@@ -1,0 +1,75 @@
+# First run on a Mac: where it stands
+
+Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
+Last updated: 30 Dec 2026, 21:30 (the Mac's local time).
+
+The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
+suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
+accident; (3) index rules per search location, on a new branch off `search-ui-polish`.
+
+## Done
+
+- **Toolchain on the Mac:** Rust 1.101.0 (Homebrew), Nushell 0.118.0 (CI pins 0.116), Xcode 27.3, macOS 27.3 on
+  Apple Silicon. No `zig` is installed, and step 3 needs one (below).
+- **Everything compiles and lints at `9ee5c9d`**, the first native macOS build of the branch: `cargo fmt --all
+  --check`; clippy with `-D warnings`, with and without `--features term`; all 16 test binaries and the `term`
+  library tests build; `nu-check` passes on every Nushell file with nu 0.118.
+- **A read-only audit of what the tests could touch on a real Mac**, made before the first run because without the
+  harness's stand-in Empty Trash deletes from the real `~/.Trash`. Four auditors, one per kind of side effect (the
+  Trash and deletes; processes and AppKit; settings, the home folder and the socket; scans and privacy), each
+  followed by a skeptic. The auditors found nothing destructive: every window a test opens has the folder Trash
+  and the recorder of system calls in place, and settings and data go to a temp folder. Three tests can intrude:
+  - `a_second_launch_hands_here_to_the_running_window` (tests/server.rs) starts the real program twice; if its
+    hand-off to the test's own server failed, a real window would show for up to 30 seconds, on fixture settings.
+  - `fff_nu_commands_talk_to_the_window` (tests/nu_module.rs): `fff show` would start the fffinder app installed
+    in /Applications, on the owner's real settings, if its status request failed at that one step. Running the
+    suite with `FFFINDER_BIN=/usr/bin/false` rules that out; only `nu/fff.nu` reads the variable.
+  - `sidebar_rows_and_menus` (tests/controls.rs, upstream's) clicks the first real sidebar location and lists it:
+    read only, and on a Mac that is iCloud Drive where there is one.
+  What to expect from the run: 890 test names, the 885 of `merge-0.6.0/tests-expected.txt` and five that exist
+  only on macOS (`trash_bin::tests::the_journal_keeps_every_change_made_at_once`,
+  `macos::tests::knows_which_files_have_an_app`, `thumbnails::tests::quicklook_draws_a_pdf`,
+  `apps::tests::launch_services_lists_apps_for_text`,
+  `rename::tests::only_case_differs_needs_the_same_name_and_no_other_item`). Tests the auditors expect may fail
+  here: those that follow a real watcher (FSEvents is slower than inotify and merges events), the macOS branches
+  that returned early on Linux (letter case, the Mac's keys), and the 38 that drive a real `nu`, which is 0.118
+  here. Four tests run `nu --login`, which loads the user's own Nushell configuration.
+- **The research for step 3** is in `index-rules/research/`: six readers (the fff-search documentation, its walkers,
+  its watcher, the zlob crate and the upstream issues, fffinder's engine, fffinder's Settings and protocol) and two
+  skeptics who checked the load-bearing claims against the sources. Start with `check-library.md` and
+  `check-fffinder.md`. Nothing in it was built or run. The headlines:
+  - A build with fff-search's `zlob` feature needs a program named `zig` on PATH on every machine that builds it:
+    the library's build script stops without one, prebuilt zlob library or not. That is the Mac, the three CI
+    systems and the six release runners.
+  - The feature is more than a walker switch. With no rule set it already changes what an index holds: built-in
+    entries with a slash (`Library/Caches`, `target/debug`) count only at the top of a location, so a location of
+    `/` or `/Users` would take in every user's Library folders; a `.gitignore` outside a repository starts to
+    count; ignore files above a location stop counting. It also moves most globs of a search to another matcher.
+  - The upstream bugs the write-up wanted looked at first (#982, #874) are closed and have regression tests in
+    0.12.1. Upstream's main has nothing newer that matters.
+  - `!Library/Preferences` brings that folder back for a home-folder location (traced in source, not run). A `!`
+    rule cannot bring back a dot file or folder; only turning git handling off does, and that one switch also drops
+    every `.gitignore`, the built-in list and git status.
+  - Settings format: objects inside `search_roots` make every older fffinder (0.3.0 and later) set the file aside
+    and start from defaults; a file of its own beside `settings.json` is the shape old builds never touch.
+  - No test of fffinder looks at what an index holds, so "run the suite on zlob" alone shows little: pin today's
+    index contents with tests first.
+
+## Not done
+
+- **No test has run on the Mac yet.** Next: the whole suite and the `term` tests, then the reasons for each
+  failure, reported to the owner before anything is fixed.
+- The owner has not been asked about the seven things. `merge-0.6.0/for-the-owner/settings-return-and-open-folder.patch`
+  still applies cleanly to `9ee5c9d` (`git apply --check`).
+- Step 3: no branch, no code. It opens with decisions that are the owner's: installing Zig on the Mac, the shape
+  of the settings file, what a location without rules should hold once the walker has changed, and whether hidden
+  files and files a `.gitignore` excludes count as "all relevant files".
+
+## Where things are
+
+- Notes that can be published are on this branch: this file and `index-rules/research/`.
+- Local only, in the code checkout's `target/polish-check/` (ignored by git, never committed): the logs of each
+  step (`progress.txt` has times and exit codes), the raw results of the audit, and a copy of the owner's real
+  fffinder settings folder taken before the first test run.
+- The fork is public. Paths and facts that are about the owner's machine stay out of what is committed here.
+- Nothing has been pushed from the Mac.
