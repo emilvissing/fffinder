@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 23:45 (the Mac's local time).
+Last updated: 30 Dec 2026, 23:56 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -83,8 +83,8 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
 
 ## The fixes: built, reviewed, and on `search-ui-polish`
 
-`search-ui-polish` is at `75ccbeb`, eight commits past `9ee5c9d`, and pushed to the fork with a plain push at 23:40
-on 30 Dec, at the owner's word. `fixes.md` beside this file has the record of each commit and of its review.
+`search-ui-polish` is at `c125582`, nine commits past `9ee5c9d`, and pushed to the fork with plain pushes on
+30 Dec, at the owner's word. `fixes.md` beside this file has the record of each commit and of its review.
 
 | Commit | What it does |
 | --- | --- |
@@ -96,6 +96,7 @@ on 30 Dec, at the owner's word. `fixes.md` beside this file has the record of ea
 | `20926b4` | Tab from the files passes over the icon size slider. |
 | `502c3b9` | Upstream's two tests that failed on the Mac hold there and on CI (tests only). |
 | `75ccbeb` | The six fixes a user sees, written into `CHANGELOG.md` under [Unreleased]. |
+| `c125582` | While indexing waits, Return closes the Full Disk Access dialog and decides nothing; none of its buttons has the keyboard when it opens. Corrects the changelog entry of `38624db`. |
 
 How they were made: two builders, one commit per fix, each with tests seen to fail first; then a reviewer who took
 each change out again and saw its tests fail, tried to break it, and repaired what it found. It found one fault: a
@@ -109,14 +110,13 @@ before and eleven new, none missing), the 24 `term` tests.
   `report/owner.json` has what to try on the Mac.
 - Nothing was compiled for Linux or Windows; the changes were read for those systems. With `rustup` on the Mac
   (since 30 Dec) the two targets could be added to type-check them here, as `xcheck.sh` did from Linux.
-- Open with the owner: the Full Disk Access dialog. The app only opens it while indexing waits, and that form has
-  no OK, so Return there opens System Settings and the dialog stays up. Return closing it, as before the merge,
-  would be a further change.
 - Found by the review, older than these fixes, not fixed: a dialog opened from the menu bar while a file's menu is
   open leaves that menu open after the dialog is closed by a key, and Escape then does not close it; Delete
   Immediately… from the menu bar while a name is being edited asks about the old name and then fails with a
   notification; a second Return right after the one that confirms a deletion opens the next selected item.
-- Step 3, index rules per search location: no branch, no code. It opens with decisions that are the owner's:
+- Step 3, index rules per search location, is being opened tonight on the local branch `index-rules-per-location`
+  (tests that pin what an index holds today) and, as a spike, on `index-rules-spike` (fff-search built with its other
+  walker, and what the suite shows). Neither is pushed. The design has not begun; it opens with decisions that are the owner's:
   installing Zig on the Mac, the shape of the settings file, what a location without rules should hold once the
   walker has changed, and whether hidden files and files a `.gitignore` excludes count as "all relevant files".
   The owner's one search location is the home folder.

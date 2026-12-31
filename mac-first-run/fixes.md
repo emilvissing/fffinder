@@ -234,3 +234,104 @@ On the final tree 75ccbeb, clean: `cargo fmt --all --check` passes. `cargo clipp
 - FIX 8 (b): the test takes the first event about fresh.txt, whatever its kind, and then requires created or modified. After a round where the watcher was not ready the test removes the file, and a late `removed` for it could in principle come first. Upstream's test had the same exposure; it did not happen in 50 runs, three of which retried.
 - FIX 8 (b): the statement that the old binary failed 45 of 45 is about a server test binary under target/ built at 16:28 today, before my change; I took it to be this branch's old test because it failed at line 411, the old path assertion.
 - One probe of mine hung for ten minutes on a read of standard input I had written by mistake; I stopped that task myself and found no process left behind. No result depends on it.
+
+## Added at midnight: Return closes the Full Disk Access dialog while indexing waits
+
+`c125582` close the full disk access dialog with return while indexing waits. Before the review's repairs it was `178f909`.
+
+Why: `38624db` put the keyboard on Open System Settings in the form of the dialog that has no OK, and that turned
+out to be the only form the app opens. Asked again, the owner chose "Return closes it", as before the merge.
+
+**What changed.** `src/finder/disk_access.rs`, in `Finder::ask_for_full_disk_access`:
+
+- While indexing waits, the `default` focus handle is no longer tracked by Open System Settings. A node of no size (`div().absolute().size_0().track_focus(&default)`) at the end of the dialog's text takes the keyboard instead, so the kit's `schedule_initial_focus` leaves it there and Return falls through to the dialog's own confirm.
+- The node's `on_key_down` stops a Return with `is_held` set.
+- When indexing isn't waiting, the node is not rendered and OK tracks `default` as before.
+- The comment above `default` is rewritten to say why.
+
+The buttons did not move: a temporary probe gave identical bounds for the three buttons, the X and the dialog surface with and without the node.
+
+Other platforms: the file has no cfg-gated code, `is_held` is already used the same way in `src/finder/trash.rs`, and nothing in `src/win.rs` or `src/term/` calls this function. No signature changed.
+
+**Tests.**
+
+- tests/folder_tree.rs: return_while_indexing_waits_for_full_disk_access_only_closes_the_dialog. This replaces return_while_indexing_waits_for_full_disk_access_opens_system_settings. Written first and run on the unchanged 75ccbeb source, it failed at `assert!(!ui.dialog_open(), "Return closes the dialog")`. A temporary print at that point showed one OpenUrl call to the System Settings URL, the dialog still open, and the keyboard on disk-access-open, which is the reason given. It also pins: no OK in this form; Space does nothing; Escape closes and decides nothing; the sidebar's index-status row opens the dialog again; Tab order Don't Ask Again, Index Without It, Open System Settings; Return and Space on Open System Settings open the pane and leave the dialog up; Return on Index Without It starts indexing and keeps the check on; Space on Don't Ask Again turns the check off and starts indexing.
+- tests/folder_tree.rs: a_return_held_down_as_the_full_disk_access_dialog_opens_doesnt_close_it (new). Seen failing two ways. With the node in place but its repeat guard disabled, it failed at `assert!(ui.dialog_open(), "a Return that repeats doesn't close it")`. On the unchanged 75ccbeb source it failed later, at `assert!(!ui.dialog_open())` after a fresh Return, because Return went to Open System Settings there.
+- tests/folder_tree.rs: return_in_the_full_disk_access_dialog_closes_it_and_goes_on_asking (the form with OK), missing_full_disk_access_opens_system_settings and indexing_waits_for_full_disk_access are unchanged and pass.
+
+**Documentation.** `docs/manual.md`, Full Disk Access on macOS, last paragraph:
+
+- The sentence 38624db added about the keyboard starting on Open System Settings now says the dialog opens with the keyboard on none of its buttons: Return closes it and chooses nothing, as Escape does, Space does nothing, and Tab moves to the buttons, where the one that has the keyboard takes Return and Space.
+- One new sentence: a Return still held down from starting fffinder doesn't close it.
+- The opening sentence of that paragraph listed what closes the dialog (a button, the X, Escape); Return is added to that list, since it would otherwise be untrue. This sentence was not one of the two from 38624db.
+- The sentence about the form with OK is unchanged.
+
+`CHANGELOG.md`: the [Unreleased] › Fixed entry for 38624db is corrected in place. From `## [0.6.0]` down, the file is identical to 75ccbeb (checked with diff). The entry now reads, and the commit message carries the same text as `Changelog (Fixed):`:
+
+"Return or Space in the Full Disk Access dialog no longer turns the check at startup off. The dialog opened with the keyboard on Don't Ask Again. Now none of its buttons has the keyboard when it opens: Return closes the dialog, as Escape does, and Space does nothing until Tab has moved to a button. Indexing stays paused, "Indexing paused" in the sidebar opens the dialog again, and fffinder asks again at the next launch. A Return still held down from starting fffinder doesn't close the dialog."
+
+README.md and the in-app texts say nothing about these keys and are unchanged.
+
+**Shown to fail without the change.** Proven three ways, with the tree clean again after each (`git status` empty).
+
+1. Whole source change reversed (`git apply -R` of `git show HEAD -- src`, done on the builder's 178f909 and again on the final c125582, whose src patch is byte-identical): 
+- return_while_indexing_waits_for_full_disk_access_only_closes_the_dialog FAILED at `assert!(!ui.dialog_open(), "Return closes the dialog")` - the right reason: Return went to Open System Settings and the dialog stayed up.
+- a_return_held_down_as_the_full_disk_access_dialog_opens_doesnt_close_it FAILED at the `assert!(!ui.dialog_open())` after the fresh Return (the old source ignores the repeats on the button, then the fresh Return opens System Settings instead of closing).
+- The three unchanged Full Disk Access tests passed.
+
+2. Only the repeat guard disabled (`if false && event.is_held ...`), node kept: the held-key test FAILED at `assert!(ui.dialog_open(), "a Return that repeats doesn't close it")`, the other four passed. So the guard is what that test pins: the dialog host's unclaimed-Enter confirm does not look at is_held.
+
+3. With the change in place all five pass.
+
+**What the review found.**
+
+- No fault in the source change. Finder::ask_for_full_disk_access in src/finder/disk_access.rs does what the owner decided, and every probe I ran agreed (a temporary tests/zz_fda_probe.rs with 10 bounded probes, deleted before the commit).
+- What an unclaimed Return does in a plain dialog (read in the kit): gpui-component 1.1.0 binds enter to NoAction in the dialog's content context, so the focused element gets the key first; gpui-base 1.1.0 src/dialog.rs `confirm_unclaimed_enter` on the host then dispatches Confirm, and the default on_ok returns true, which closes the dialog (deferred close). It does not check is_held, hence the guard on the node. root.rs schedule_initial_focus returns early when the container no longer has the focus, so the node keeps it.
+- Waiting form, probed with a file selected: first Return closes and decides nothing (check on, index held, roots empty, no system call, file not opened, files get the keyboard back). Space, letters, arrows, Backspace, Delete, Home, typed text, Cmd+Backspace, Cmd+A, Cmd+O, Cmd+Down, Cmd+Y, Cmd/Shift/Alt/Ctrl+Return, Cmd+F, Cmd+W, Cmd+T and Cmd+, all do nothing: dialog stays, selection and listing unchanged, no Quick Look, no system call.
+- Tab order from the fresh dialog: Don't Ask Again, Index Without It, Open System Settings, X, then Don't Ask Again again. The node of no size is not a stop in the cycle after the first Tab, so there is no invisible stop. Shift+Tab from the fresh dialog goes to the X, then back through the buttons. Return or Space on the X closes and decides nothing.
+- Clicks: each button works by click; X closes; a click on the dialog's text or outside it leaves the dialog up, and Return after it still only closes. Keys on buttons: Return and Space on Don't Ask Again turn the check off and start the index; Return and Space on Index Without It start the index and keep the check on; Return and Space on Open System Settings open the pane and leave the dialog up. A repeating Return on Don't Ask Again does nothing (the kit's button ignores repeats).
+- Reopening: three rounds of Return then a click on the sidebar's index-status row; the dialog opened each time, the index was still held, and the files had the keyboard between rounds. The row is not focusable (snapshot focused = None) and 60 Tabs from the files never reach it, so no key of fffinder's opens the dialog; the only held-Return case is the one at startup.
+- Held Return: repeats sent with no frame drawn since the dialog was asked for, and five more after settling, close nothing; a repeating Shift+Return and a repeating Space close nothing; a fresh Return then closes. The macOS layer sets is_held from isARepeat (gpui-fast-macos 0.1.24 src/events.rs:148). Whether macOS really hands the repeats of a Return held since launch to the newly started app could not be checked without running the app, which is forbidden here.
+- Reduce motion off: Return before any frame closes the dialog and decides nothing; Space, Return, Return, Space, Return in one go during the entrance, and another Return while it leaves, decide nothing and do not open the selected file (nothing has the keyboard while the dialog leaves); Tab before a frame goes to Don't Ask Again.
+- Second tab and split pane (window opened with tabs): dialog asked from the second tab's browser and from the split pane; Space nothing, Return closes, check on in both, index held, tab count and active tab unchanged, the pane that had the keyboard gets it back; Index Without It by keys from the split pane starts the index.
+- Hold ending or beginning while the dialog is up: hold ends with the keyboard on the node -> OK appears and has the keyboard (the same focus handle), Space nothing, Return closes, check on. Hold begins while the OK form is up -> the node has the keyboard, Space nothing, Return closes undecided. Hold ends with the keyboard on Index Without It (which goes away) -> Space nothing, Return closes, check on. No path turned the check off or started the index except Don't Ask Again and Index Without It.
+- Deactivating and reactivating the window (as System Settings coming in front and going away) leaves the keyboard where it was; Return afterwards only closes.
+- The buttons did not move: surface 460x449 at (538,107.5) and the three buttons and the X have identical bounds with and without the change.
+- Test weakness (fixed): the main test asserted `system_calls().is_empty()` after Return with nothing selected, so a Return or Space that leaked past the dialog to the files would have recorded nothing and gone unnoticed.
+- Commit message (fixed): the sentence that the repeats of the launching Return 'would have closed the dialog' stated as fact something that depends on macOS delivering those repeats, which nobody could try.
+- Fit: comments say why and match trash.rs; no leftovers; the file has no cfg-gated code, is_held is used identically in src/finder/trash.rs and built in src/term/input.rs, nothing in src/win.rs or src/term/ calls the function, no signature changed; on Linux and Windows the dialog is never opened (checks_access is macOS only). `git diff 75ccbeb HEAD -- CHANGELOG.md` is one line, and from `## [0.6.0]` down the file has the same SHA-1 as at 75ccbeb. The manual paragraph and the changelog entry are true of the final behaviour; the commit's `Changelog (Fixed):` paragraph equals the CHANGELOG.md entry word for word; one Co-Authored-By trailer, no Claude-Session line, summary 66 characters, no body line over 72.
+
+**What the review repaired.**
+
+- tests/folder_tree.rs, return_while_indexing_waits_for_full_disk_access_only_closes_the_dialog: an item (Budget.csv) is now selected before the dialog opens, so the existing 'opens nothing' assertions would catch a Return that reached the files, and after Space the test also asserts Quick Look is not open. Four lines, with a comment saying why. The test still fails without the source change at 'Return closes the dialog'.
+- Commit message: one sentence added to the paragraph about the held Return - 'Whether macOS hands those repeats to an app that has only just started was not tried; if it doesn't, the guard has nothing to do.' Everything else in the message, the source, docs/manual.md and CHANGELOG.md is as the builder left it.
+- Both folded into the one commit with `git commit --amend` (178f909 -> c125582), git's configured identity.
+
+**The final checks, by the reviewer.** All on the final commit c125582:
+- `cargo fmt --all --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+- `cargo clippy --workspace --all-targets --features term -- -D warnings`: exit 0.
+- `FFFINDER_BIN=/usr/bin/false cargo test --workspace --no-fail-fast`, run twice: exit 0 both times, 902 passed, 0 failed, 0 ignored each time (the 901 of 75ccbeb, one of them renamed, plus the one new test).
+- `cargo test --lib --features term -- term::`: 24 passed, 0 failed.
+- `cargo test --test folder_tree full_disk_access`: 5 passed.
+The app was never run; nothing was pushed or fetched.
+
+Checked again afterwards in a throwaway worktree: format, clippy with and without `term`, the whole suite twice (902 of 902: the 901 of `75ccbeb`, one of them renamed, and one new), the 24 `term` tests. Pushed to the fork with a plain push.
+
+**For the owner.**
+
+- Not verified, by me or the builder: whether macOS delivers the repeats of a Return held since launch (terminal, Spotlight) to the newly started fffinder. That needs the real app. If it does, the guard keeps them from closing the dialog; if it doesn't, the guard is a few inert lines and the sentence about it in the manual and changelog is still true. To check: start fffinder without Full Disk Access by holding Return down for two seconds and see that the dialog stays.
+- The whole behaviour is confirmed only through the headless UI tests, not in the real window.
+- Found, not fixed, there before this change: holding Return down in the files opens the selected item once per repeat (my probe recorded three Opens for three repeats). So a Return held on well past the moment it closes this dialog, or any dialog Return closes, repeats into the files and opens whatever is selected, again and again. At startup nothing is usually selected, so it shows mostly after reopening the dialog from 'Indexing paused' with a file selected. Worth its own change if you want OpenSelected to ignore repeats.
+- Found, not fixed, there before this change (the builder saw it too): in the test window the waiting form's three footer buttons are wider than the dialog. They span x 471 to 981 while the dialog surface spans 538 to 998, so Don't Ask Again starts 67 px left of the dialog's edge. Identical at 75ccbeb. The test window's font may be wider than the real one, so look at the real dialog the next time it is up.
+- Found, not fixed, there before this change and not reachable by a user as far as I can tell: if the dialog is opened twice in one window (only by calling the function twice; the first dialog covers the sidebar row), closing the upper one gives the keyboard to the files, and the lower dialog then answers to no key, only to the mouse. It comes from focus_before_dialog moving the keyboard to the files before every dialog.
+- Tab from the freshly opened dialog lands on Don't Ask Again first, in button order, so Tab then Return turns the check off. That is a deliberate two-key sequence with the focus ring showing; say so if you would rather have Tab start elsewhere.
+- The changelog entry says none of the buttons has the keyboard when the dialog opens. That is true of every way fffinder opens it. The form with OK (keyboard on OK) appears only when indexing stops waiting while the dialog is already up, for example after Index Without It in a second window; I probed that transition and it works (OK gets the keyboard, Return closes, the check stays on), and the manual describes that form.
+
+**What the review did not reach.**
+
+- Running the real app, and with it the held-Return-at-launch question and how the dialog looks in the real window: forbidden on this Mac.
+- Linux and Windows builds: this Mac cannot compile them. Checked by reading only (no cfg-gated code touched, no signature changed, is_held used the same way elsewhere, the dialog never opens off macOS).
+- A second window: the test harness opens one window, so 'hold ends because of another window' was probed by ending and beginning the hold directly (start_held_index, or the IndexHeld global plus refresh_windows) while the dialog was up, not through a real second window.
+- No test was added for the hold ending or beginning while the dialog is up; it was probed and holds, but is pinned by no committed test.
+- The startup caller in src/lib.rs (ask_for_disk_access, private, inside app.run) was read, not driven; the probes call Finder::ask_for_full_disk_access on the active browser of a window with tabs, which is what it does.
