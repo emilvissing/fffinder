@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 31 Dec 2026, 02:40 (the Mac's local time).
+Last updated: 31 Dec 2026, 02:42 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -157,8 +157,8 @@ before and eleven new, none missing), the 24 `term` tests.
     found and repaired two faults: Apply rewrote the rules file from what fffinder understood, losing what a
     person had written beside it; and a location inside another took rules that did nothing.
     Nobody has seen it drawn: it was built through the test window, and the app was never run.
-  - The fork has a superseded checkpoint branch, `index-rules-settings-unreviewed` (`70917aa`); deleting it is the
-    owner's call.
+  - The checkpoint branch `index-rules-settings-unreviewed` is gone from the fork: deleted on 31 Dec at the owner's
+    word, once the reviewed commit was on `index-rules-per-location`.
   - **Not run:** the real app, a real home folder (scan time, memory and macOS access prompts with Library folders
     indexed are unknown), Linux, Windows.
   - In the backlog: `briefs/followed-links-one-name.json`, to take upstream.

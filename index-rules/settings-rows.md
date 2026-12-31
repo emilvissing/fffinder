@@ -9,8 +9,8 @@ was built and tested through the test window's element tree, and the app was nev
 
 - `e46ec3c` set a search location's index rules on its row in settings: **reviewed, and on the fork** on
   `index-rules-per-location` since 02:41 on 31 Dec (a plain push). It replaces the builder's `70917aa`.
-- The fork also has a branch `index-rules-settings-unreviewed` at `70917aa`. It was pushed as a checkpoint while the
-  review ran, so that the work existed off the Mac, and is superseded. Whether it is deleted is the owner's call.
+- A branch `index-rules-settings-unreviewed` at `70917aa` was on the fork as a checkpoint while the review ran, so
+  that the work existed off the Mac. It was deleted on 31 Dec at the owner's word.
 - Checked after the review, apart from the reviewer: format, clippy with and without `term`, the whole suite three
   times (956 of 956: the 940 of `60a4297` and sixteen new, none gone), the 24 `term` tests.
 
