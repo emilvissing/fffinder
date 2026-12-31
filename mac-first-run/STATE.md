@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 23:35 (the Mac's local time).
+Last updated: 30 Dec 2026, 23:45 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -81,10 +81,10 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
     removes the search location; the folder put back is empty) and pass with it. With the patch clippy is clean
     and the whole suite passes but for the Nushell test. `cargo fmt` wants one `assert!` of the test file wrapped.
 
-## The fixes: built, reviewed, and on `search-ui-polish` (not pushed)
+## The fixes: built, reviewed, and on `search-ui-polish`
 
-`search-ui-polish` is at `75ccbeb`, eight commits past `9ee5c9d`, on the Mac only: it is not pushed to the fork yet,
-which is the owner's call. `fixes.md` beside this file has the record of each commit and of its review.
+`search-ui-polish` is at `75ccbeb`, eight commits past `9ee5c9d`, and pushed to the fork with a plain push at 23:40
+on 30 Dec, at the owner's word. `fixes.md` beside this file has the record of each commit and of its review.
 
 | Commit | What it does |
 | --- | --- |
@@ -105,7 +105,6 @@ before and eleven new, none missing), the 24 `term` tests.
 
 ## Not done
 
-- `search-ui-polish` is not pushed.
 - Nothing of this has been seen in the real app: every statement about a dialog or a menu is from the test window.
   `report/owner.json` has what to try on the Mac.
 - Nothing was compiled for Linux or Windows; the changes were read for those systems. With `rustup` on the Mac
@@ -137,6 +136,16 @@ Asked in two dialogs after the report of the first run; the owner took the recom
 7. The first Tab from the files goes to the icon size slider: **Tab skips the slider**, as before.
 8. The two failing tests of upstream's: **fix the two tests**, so that both hold on the Mac and on CI. The app is
    not changed: the explore view goes on showing what the installed Nushell gives.
+
+Asked again at 23:40, when the fixes had passed their review:
+
+9. Push the eight commits to the fork: **push now**. Done.
+10. The Full Disk Access dialog, which turned out to show only while indexing waits, in a form without OK:
+    **Return closes it**, as before the merge, in that form too. Indexing stays paused and the sidebar's Indexing
+    paused row opens the dialog again.
+11. Step 3: **install Zig and start tonight** with the first steps: tests that pin what an index holds today, the
+    new branch, the walker switch, and a run of the suite to see what the switch alone changes. Stop before the
+    design work. Zig 0.17.1 from Homebrew is on the Mac.
 
 Also from the owner that evening: save the work often, since a usage limit can cut a session off, and push this
 notes branch to the fork after each checkpoint ("Yes please").
