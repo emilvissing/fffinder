@@ -2,7 +2,7 @@
 //! endpoint's shape, errors, the token on TCP, and requests that need the
 //! window, also from a second launch of the program.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -381,6 +381,33 @@ fn a_second_launch_hands_here_to_the_running_window() {
     );
 }
 
+/// Read what `target` streams line by line, and hang up at the first event
+/// about the file named `name`. The status, and that event if one came
+/// before the stream ended.
+fn first_event_about(endpoint: &Endpoint, target: &str, name: &str) -> (u16, Option<Value>) {
+    let Endpoint::Tcp { url, token } = endpoint else {
+        panic!("expected TCP");
+    };
+    let mut stream = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\r\n"
+    )
+    .unwrap();
+    let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+    let status = lines
+        .next()
+        .and_then(|head| head.split(' ').nth(1)?.parse().ok())
+        .expect("a status line");
+    let event = lines
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+        .find(|event| event["path"].as_str().is_some_and(|p| p.ends_with(name)));
+    (status, event)
+}
+
 #[test]
 fn watch_streams_changes_as_json_lines() {
     let fx = Fixture::new("watch");
@@ -388,26 +415,27 @@ fn watch_streams_changes_as_json_lines() {
     let endpoint = server.endpoint.clone();
     let new_file = fx.tree().join("fresh.txt");
     // The watcher may need a moment after the scan; retry until it subscribes.
-    let mut body = String::new();
+    // Once it has, it can first report the fixture's own files, written
+    // just before it started, so the stream is read until the new file's
+    // event comes, and no further.
+    let mut event = None;
     for _ in 0..40 {
-        let target = "/v1/watch?max_events=1&timeout_ms=8000";
+        let target = "/v1/watch?timeout_ms=8000";
         let watcher = {
             let endpoint = endpoint.clone();
-            std::thread::spawn(move || {
-                client::request(&endpoint, "GET", target, None, Duration::from_secs(15)).unwrap()
-            })
+            std::thread::spawn(move || first_event_about(&endpoint, target, "fresh.txt"))
         };
         std::thread::sleep(Duration::from_millis(400));
         std::fs::write(&new_file, "new").unwrap();
-        let (status, bytes) = watcher.join().unwrap();
+        let (status, found) = watcher.join().unwrap();
         if status == 200 {
-            body = String::from_utf8(bytes).unwrap();
+            event = found;
             break;
         }
         let _ = std::fs::remove_file(&new_file);
         std::thread::sleep(Duration::from_millis(250));
     }
-    let line: Value = serde_json::from_str(body.lines().next().expect("one event")).unwrap();
+    let line = event.expect("an event about the new file");
     assert!(
         line["path"].as_str().unwrap().ends_with("fresh.txt"),
         "{line}"
