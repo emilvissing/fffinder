@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 23:56 (the Mac's local time).
+Last updated: 31 Dec 2026, 00:14 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -114,12 +114,20 @@ before and eleven new, none missing), the 24 `term` tests.
   open leaves that menu open after the dialog is closed by a key, and Escape then does not close it; Delete
   Immediately… from the menu bar while a name is being edited asks about the old name and then fails with a
   notification; a second Return right after the one that confirms a deletion opens the next selected item.
-- Step 3, index rules per search location, is being opened tonight on the local branch `index-rules-per-location`
-  (tests that pin what an index holds today) and, as a spike, on `index-rules-spike` (fff-search built with its other
-  walker, and what the suite shows). Neither is pushed. The design has not begun; it opens with decisions that are the owner's:
-  installing Zig on the Mac, the shape of the settings file, what a location without rules should hold once the
-  walker has changed, and whether hidden files and files a `.gitignore` excludes count as "all relevant files".
-  The owner's one search location is the home folder.
+- Step 3, index rules per search location, is opened and stops before the design, as the owner decided.
+  `index-rules/opening.md` has all of it. In short:
+  - `index-rules-per-location` (`36ae9f2`, local): thirteen tests that pin what an index holds and skips today.
+  - `index-rules-spike` (`e91a3a0`, local): fff-search built with its zlob walker and nothing else changed. It builds
+    and links on the Mac with Zig only on the PATH (the prebuilt library is used). 9 of 915 tests fail there, the
+    same nine every run: eight pins, which show what the walker alone changes, and one existing test about
+    followed links. A probe file ran the rule semantics the research had only read; all came out as read, and
+    `!Library/Preferences` brings that folder back for a home-folder location.
+  - Neither branch is pushed.
+  - Next is the design, which opens with decisions that are the owner's: what a location without rules holds on
+    the new walker (and whether fffinder passes its own default list as rules to keep today's index), whether
+    hidden files should be findable (only turning git handling off does it), the shape of the settings file, the
+    followed-links test, Zig on CI and the release runners, and the prebuilt library's minimum of macOS 15
+    against the bundle's 12.
 
 ## The owner's decisions on 30 Dec, on the Mac
 
