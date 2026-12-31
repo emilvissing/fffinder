@@ -818,7 +818,7 @@ New Window opens a window at the folder you last had open.
 
 ### Item menu
 
-Right-click one or more items:
+Right-click one or more items. The menu shows all of its entries at once, and scrolls only in a window too short for them:
 
 - Choose, or Choose Items (only in `--pick` mode)
 - Open

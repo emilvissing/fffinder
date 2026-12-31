@@ -14,7 +14,7 @@ use fffinder_core::{Appearance, GroupKey, KindFilter, SmartFolder, SortKey, View
 use gpui_kit::Action as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::{Focusable as _, KeyContext, TestAppContext, point, px};
+use gpui_kit::{Bounds, Focusable as _, KeyContext, Pixels, TestAppContext, point, px};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -2963,6 +2963,180 @@ fn context_menus_on_items_and_empty_space(cx: &mut TestAppContext) {
     ui.click_menu_item("New Folder");
     assert!(fx.path("untitled folder").is_dir());
     ui.press("escape");
+}
+
+/// The open menu's frame, and each of its entries with its own, top to
+/// bottom.
+fn menu_frames(ui: &mut Ui) -> (Bounds<Pixels>, Vec<(String, Bounds<Pixels>)>) {
+    let menu = ui.snapshot("popup-menu").bounds();
+    let mut items: Vec<(String, Bounds<Pixels>)> = ui
+        .snapshots()
+        .into_iter()
+        .filter(|s| s.role() == Some(gpui_kit::Role::MenuItem))
+        .filter_map(|s| Some((s.label()?.to_string(), s.bounds())))
+        .collect();
+    items.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
+    (menu, items)
+}
+
+/// Assert that the open menu is inside the window and that each of its
+/// entries is inside the menu from top to bottom, with nothing scrolled to.
+#[track_caller]
+fn assert_menu_shows_whole(ui: &mut Ui, first: &str, last: &str) {
+    let window = ui.window(|window, _| window.viewport_size());
+    let (menu, items) = menu_frames(ui);
+    let labels: Vec<&str> = items.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels.first(), Some(&first), "{labels:?}");
+    assert_eq!(labels.last(), Some(&last), "{labels:?}");
+    assert!(
+        menu.top() >= px(0.) && menu.bottom() <= window.height,
+        "the menu at {menu:?} in a window of {window:?}"
+    );
+    for (label, item) in &items {
+        assert!(
+            item.top() >= menu.top() && item.bottom() <= menu.bottom(),
+            "{label} at {item:?} is cut off by the menu at {menu:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_item_menu_shows_every_entry_without_scrolling(cx: &mut TestAppContext) {
+    let fx = Fixture::new("item-menu-whole");
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    let notes = item_id("row", &fx.path("notes.txt"));
+
+    ui.right_click(notes.clone());
+    assert_menu_shows_whole(&mut ui, "Open", "Move to Trash");
+    let (menu, items) = menu_frames(&mut ui);
+    // With every entry showing, the wheel has nothing to turn.
+    ui.scroll_point(menu.center(), point(px(0.), px(-200.)));
+    assert_eq!(menu_frames(&mut ui), (menu, items));
+    ui.press("escape");
+
+    // A folder has more entries than a file, and so have several items.
+    ui.right_click(item_id("row", &fx.path("Projects")));
+    assert!(ui.menu_labels().contains(&"Add to Sidebar".to_string()));
+    assert_menu_shows_whole(&mut ui, "Open", "Move to Trash");
+    ui.press("escape");
+    ui.select("Projects");
+    ui.select_also("notes.txt");
+    ui.select_also("Roadmap.md");
+    ui.right_click(notes.clone());
+    assert_eq!(ui.selected().len(), 3);
+    assert!(ui.menu_labels().contains(&"Rename 3 Items…".to_string()));
+    assert_menu_shows_whole(&mut ui, "Open", "Move to Trash");
+    ui.press("escape");
+
+    // At the size a first window opens with.
+    ui.resize(1100., 700.);
+    ui.right_click(notes.clone());
+    assert_menu_shows_whole(&mut ui, "Open", "Move to Trash");
+    ui.press("escape");
+
+    // The Trash's own short menu is as it was.
+    ui.select("Roadmap.md");
+    ui.press(&cmd("backspace"));
+    ui.click("trash");
+    ui.right_click(item_id(
+        "row",
+        &common::trash_dir(&fx.dir).join("Roadmap.md"),
+    ));
+    assert_eq!(
+        ui.menu_labels(),
+        [
+            "Put Back",
+            "Quick Look",
+            fffinder::finder::reveal_label(),
+            "Copy Path",
+            "Delete Immediately…",
+        ]
+    );
+    assert_menu_shows_whole(&mut ui, "Put Back", "Delete Immediately…");
+    ui.press("escape");
+
+    // A search result has one entry more.
+    ui.go_to(&fx.dir);
+    ui.click("search");
+    ui.type_text("atlas");
+    ui.right_click(item_id("row", &fx.path("Projects/atlas/Project Atlas.txt")));
+    assert!(
+        ui.menu_labels()
+            .contains(&"Show in Enclosing Folder".to_string())
+    );
+    assert_menu_shows_whole(&mut ui, "Open", "Move to Trash");
+}
+
+#[gpui_kit::test]
+fn the_item_menu_of_a_file_chooser_shows_every_entry_too(cx: &mut TestAppContext) {
+    let fx = Fixture::new("item-menu-whole-chooser");
+    let mut ui = Ui::open_with(
+        cx,
+        &fx.dir,
+        Open {
+            picker: Some(PickerOptions { multiple: true }),
+            ..Default::default()
+        },
+    );
+    // In the icon view, and at the size a chooser opens with.
+    ui.resize(1100., 700.);
+    ui.right_click(item_id("tile", &fx.path("notes.txt")));
+    assert_menu_shows_whole(&mut ui, "Choose", "Move to Trash");
+    ui.press("escape");
+    ui.right_click(item_id("tile", &fx.path("Projects")));
+    assert_menu_shows_whole(&mut ui, "Choose", "Move to Trash");
+}
+
+#[gpui_kit::test]
+fn the_item_menu_scrolls_in_a_window_too_short_for_it(cx: &mut TestAppContext) {
+    let fx = Fixture::new("item-menu-short-window");
+    let mut ui = Ui::open(cx, &fx.dir);
+    ui.click("view-list");
+    // As short as a window can be made.
+    ui.resize(1100., 470.);
+    let notes = item_id("row", &fx.path("notes.txt"));
+
+    // The menu takes the window's height, and its last entries are past
+    // its edge.
+    ui.right_click(notes.clone());
+    let (menu, items) = menu_frames(&mut ui);
+    assert_eq!((menu.top(), menu.bottom()), (px(8.), px(462.)));
+    let (last, at) = items.last().unwrap().clone();
+    assert_eq!(last, "Move to Trash");
+    assert!(at.top() >= menu.bottom(), "{at:?} in {menu:?}");
+
+    // The wheel brings the last entry in, and a click there is the entry's.
+    ui.scroll_point(menu.center(), point(px(0.), px(-400.)));
+    let (scrolled, items) = menu_frames(&mut ui);
+    assert_eq!(scrolled, menu, "the menu stays where it is");
+    let (first, top) = items.first().unwrap().clone();
+    assert_eq!(first, "Open");
+    assert!(top.bottom() <= menu.top(), "{top:?} in {menu:?}");
+    let (last, at) = items.last().unwrap().clone();
+    assert_eq!(last, "Move to Trash");
+    assert!(
+        at.top() >= menu.top() && at.bottom() <= menu.bottom(),
+        "{at:?} in {menu:?}"
+    );
+    ui.click_point(at.center());
+    assert!(!ui.menu_open());
+    assert!(!fx.path("notes.txt").exists());
+    assert!(common::trash_dir(&fx.dir).join("notes.txt").exists());
+    assert!(ui.files_focused());
+
+    // The keys reach it too: Up from the top goes round to the last entry.
+    let roadmap = item_id("row", &fx.path("Roadmap.md"));
+    ui.right_click(roadmap);
+    ui.press("up");
+    let (menu, items) = menu_frames(&mut ui);
+    let (_, at) = items.last().unwrap().clone();
+    assert!(
+        at.top() >= menu.top() && at.bottom() <= menu.bottom(),
+        "{at:?} in {menu:?}"
+    );
+    ui.press("enter");
+    assert!(!fx.path("Roadmap.md").exists());
 }
 
 #[gpui_kit::test]

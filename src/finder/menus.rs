@@ -325,6 +325,11 @@ pub fn item_menu(
                 .action(Box::new(MoveToTrash)),
         )
         .min_w(ui(230.))
+        // The kit makes a menu this long scroll, and cuts it off at half the
+        // window's height or sooner. It is shown whole, and scrolls only in
+        // a window too short for it.
+        .scrollable(true)
+        .max_h(window.viewport_size().height - ui(16.))
 }
 
 /// Right-click on items in the Trash.
