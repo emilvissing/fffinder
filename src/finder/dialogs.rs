@@ -343,7 +343,14 @@ impl Finder {
             }),
         );
         let view = cx.entity();
+        // Return is Done: the button has the keyboard when the dialog opens.
+        let done = cx.focus_handle();
+        let first = std::cell::Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                done.focus(window, cx);
+            }
+            let done = done.clone();
             let finder = view.read(cx);
             let theme = cx.theme();
             let muted = theme.muted_foreground;
@@ -612,7 +619,7 @@ impl Finder {
                         ),
                 )
                 .footer(
-                    DialogFooter::new().child(DialogClose::new().child(Button::new("settings-done").primary().label("Done"))),
+                    DialogFooter::new().child(DialogClose::new().child(Button::new("settings-done").primary().label("Done").track_focus(&done))),
                 )
         });
     }

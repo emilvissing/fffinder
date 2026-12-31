@@ -1010,7 +1010,7 @@ F2, Cut, Copy, and the Trash leave Favorites and Locations rows alone, so a key 
 
 ## Settings
 
-Cmd+, (or the gear in the sidebar footer, or Settings… in the Actions menu) opens Settings. Changes apply and save right away. **Done** closes it.
+Cmd+, (or the gear in the sidebar footer, or Settings… in the Actions menu) opens Settings. Changes apply and save right away. **Done** closes it. Done has the keyboard when Settings opens, so Return closes it too; Tab moves to the other controls.
 
 ### Search locations
 

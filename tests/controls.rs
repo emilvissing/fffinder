@@ -3310,6 +3310,54 @@ fn settings_dialog_controls(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn return_in_settings_closes_it_and_removes_no_search_location(cx: &mut TestAppContext) {
+    let fx = Fixture::new("settings-return");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let roots = |ui: &Ui| ui.read(|f| f.config().search_roots.clone());
+    let on = |ui: &mut Ui, id: gpui_kit::ElementId| ui.snapshot(id).focused() == Some(true);
+    let first_location = || ("remove-root", 0usize).into();
+    let before = roots(&ui);
+    assert_eq!(before, std::slice::from_ref(&fx.dir));
+
+    // Settings opens with the keyboard on Done, not on the first control,
+    // which removes the first search location.
+    ui.press(&cmd(","));
+    assert!(ui.dialog_open());
+    ui.press("enter");
+    assert_eq!(roots(&ui), before);
+    assert!(!ui.dialog_open(), "Return is Done");
+    assert!(ui.files_focused());
+
+    // Space changes nothing either, and leaves Settings open.
+    ui.press(&cmd(","));
+    assert!(on(&mut ui, "settings-done".into()));
+    ui.press("space");
+    assert_eq!(roots(&ui), before);
+    assert!(ui.dialog_open());
+
+    // Tab goes on from Done to the dialog's close button and round to its
+    // first control, and Shift+Tab goes back.
+    ui.press("tab");
+    assert!(!on(&mut ui, "settings-done".into()));
+    ui.press("tab");
+    assert!(on(&mut ui, first_location()), "Tab reaches the controls");
+    ui.press("shift-tab");
+    ui.press("shift-tab");
+    assert!(on(&mut ui, "settings-done".into()), "Shift+Tab goes back");
+    ui.press("shift-tab");
+    assert!(!on(&mut ui, "settings-done".into()));
+    assert!(!on(&mut ui, first_location()), "on to the last control");
+    ui.press("escape");
+    assert!(!ui.dialog_open(), "Escape closes Settings");
+    assert_eq!(roots(&ui), before);
+
+    ui.press(&cmd(","));
+    ui.click("settings-done");
+    assert!(!ui.dialog_open(), "a click on Done closes Settings");
+    assert_eq!(roots(&ui), before);
+}
+
+#[gpui_kit::test]
 fn settings_text_sizes(cx: &mut TestAppContext) {
     let fx = Fixture::new("text-sizes");
     let mut ui = Ui::open(cx, &fx.dir);
