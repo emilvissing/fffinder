@@ -327,6 +327,7 @@ impl Finder {
         cx: &mut Context<Self>,
     ) {
         self.focus_before_dialog(window, cx);
+        self.settings_opened(cx);
         // Pick up terminals installed since the last look.
         self.detect_terminals(cx);
         let terminal = cx.new(|cx| {
@@ -368,7 +369,11 @@ impl Finder {
                 .border_color(border)
                 .rounded(ui(8.))
                 .overflow_hidden();
+            // A folder listed twice has one index, and its rules open once.
+            let mut rules = super::root_rules::controls(finder, &view, window, cx);
+            let rules_of = finder.root_rules_open().map(Path::to_path_buf);
             for (ix, root) in roots.iter().enumerate() {
+                let rules = rules.take_if(|_| rules_of.as_deref() == Some(root.as_path()));
                 let files = status.iter().find(|s| &s.path == root).map(|s| {
                     if s.scanning {
                         format!("indexing… {}", group_digits(s.indexed_files))
@@ -387,7 +392,18 @@ impl Finder {
                         .when(ix > 0, |this| this.border_t_1().border_color(border))
                         .child(Icon::new(IconName::Folder).with_size(ui(15.)).text_color(theme.primary))
                         .child(div().flex_1().truncate().text_size(ui(12.)).child(super::tildify(root)))
-                        .when_some(files, |this, f| this.child(div().text_size(ui(11.)).text_color(muted).child(f)))
+                        .when_some(files, |this, f| {
+                            let f = SharedString::from(f);
+                            this.child(
+                                div()
+                                    .id(("root-status", ix))
+                                    .text_size(ui(11.))
+                                    .text_color(muted)
+                                    .aria_label(f.clone())
+                                    .child(f)
+                                    .test_support(),
+                            )
+                        })
                         .child(
                             Button::new(("remove-root", ix))
                                 .ghost()
@@ -399,8 +415,12 @@ impl Finder {
                                         this.config.search_roots.iter().filter(|r| **r != remove).cloned().collect();
                                     this.set_search_roots(roots, cx);
                                 })),
-                        ),
+                        )
+                        .child(super::root_rules::opener(ix, root, rules.is_some(), &view, window)),
                 );
+                if let Some(rules) = rules {
+                    root_list = root_list.child(rules);
+                }
             }
             if roots.is_empty() {
                 let finds = if cfg!(target_os = "macos") && search_apps { "find only apps" } else { "return nothing" };
@@ -453,6 +473,7 @@ impl Finder {
                                 .child("“This Computer” searches these folders. Indexes stay live while fffinder runs."),
                         )
                         .child(root_list)
+                        .children(super::root_rules::unreadable_file(finder, cx))
                         .child(
                             h_flex()
                                 .gap(ui(8.))
@@ -1139,7 +1160,7 @@ impl Finder {
                             div()
                                 .pt(ui(10.))
                                 .text_color(theme.muted_foreground)
-                                .child("Click an example to try it. Searches run 50 ms after you stop typing; Return searches now and Down Arrow moves into the results. Hidden files are only indexed inside git repositories."),
+                                .child("Click an example to try it. Searches run 50 ms after you stop typing; Return searches now and Down Arrow moves into the results. Hidden files are indexed only where the search location is in a git repository, or where its index rules in Settings bring them in."),
                         ),
                 )
                 .footer(DialogFooter::new().child(DialogClose::new().child(Button::new("help-done").primary().label("Done"))))

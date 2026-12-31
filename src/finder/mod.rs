@@ -26,6 +26,7 @@ mod preview;
 mod preview_images;
 mod preview_pane;
 mod quick_look;
+mod root_rules;
 mod sidebar;
 mod tab_bar;
 mod toolbar;
@@ -759,6 +760,10 @@ pub struct Finder {
 
     icon_slider: Entity<SliderState>,
     dialog_sub: Option<Subscription>,
+    /// The index rules open under a search location's row in Settings.
+    root_rules: Option<root_rules::RootRules>,
+    /// Draws Settings again when the index rules file was read.
+    rules_file_sub: Option<Subscription>,
     picker: Option<PickerOptions>,
     _subscriptions: Vec<Subscription>,
 }
@@ -985,6 +990,8 @@ impl Finder {
             fps_task: Task::ready(()),
             icon_slider,
             dialog_sub: None,
+            root_rules: None,
+            rules_file_sub: None,
             picker,
             _subscriptions: subscriptions,
             config,
@@ -2677,6 +2684,13 @@ impl Finder {
     }
 
     pub fn set_search_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // Rules open in Settings go with the row they were under.
+        if self
+            .root_rules_open()
+            .is_some_and(|open| !roots.iter().any(|r| r == open))
+        {
+            self.root_rules = None;
+        }
         self.config.search_roots = roots;
         self.settings_changed(cx);
         // While indexing waits for Full Disk Access, the new folders wait too.

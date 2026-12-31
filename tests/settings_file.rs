@@ -180,6 +180,169 @@ fn a_new_tab_picks_up_hand_edited_index_rules(cx: &mut TestAppContext) {
     assert_eq!(found(&engine), 0);
 }
 
+/// Open the index rules of the window's one search location in Settings and
+/// type a rule that brings back `node_modules`.
+fn type_a_rule(ui: &mut Ui) {
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+}
+
+fn apply_rules(ui: &mut Ui) {
+    ui.click("root-rules-apply");
+    assert!(ui.engine().wait_ready(Duration::from_secs(20)));
+    ui.settle();
+}
+
+#[gpui_kit::test]
+fn index_rules_applied_in_settings_are_written_to_their_file(cx: &mut TestAppContext) {
+    let _turn = take_turn();
+    let fx = Fixture::new("apply-rules");
+    std::fs::create_dir_all(fx.path("node_modules")).unwrap();
+    std::fs::write(fx.path("node_modules/quarterly.js"), "1").unwrap();
+    // The file has an entry for a folder that is no search location, as a
+    // location that was removed leaves, or a hand edit.
+    let elsewhere = std::path::Path::new("/somewhere/else");
+    let no_ignore_files = IndexRules {
+        follow_ignore_files: false,
+        ..Default::default()
+    };
+    let mut by_hand = LocationRules::default();
+    by_hand.set(elsewhere, no_ignore_files.clone());
+    by_hand.save().unwrap();
+    let mut ui = open_writing(cx, &fx.dir);
+    let engine = ui.engine();
+    let before = std::fs::read(index_rules_path()).unwrap();
+    let settings_before = std::fs::read(config_path()).unwrap();
+
+    type_a_rule(&mut ui);
+    ui.click("root-rules-hidden");
+    ui.settle();
+    assert_eq!(
+        std::fs::read(index_rules_path()).unwrap(),
+        before,
+        "nothing is written before Apply"
+    );
+    assert_eq!(engine.index_rules(), by_hand, "and nothing applied");
+
+    apply_rules(&mut ui);
+    let file = LocationRules::read_from(&index_rules_path()).unwrap();
+    assert_eq!(
+        file.of(&fx.dir),
+        IndexRules {
+            rules: vec!["!node_modules".into()],
+            index_hidden_and_ignored: true,
+            follow_ignore_files: true,
+        }
+    );
+    assert_eq!(file.of(elsewhere), no_ignore_files, "the other entry stays");
+    assert_eq!(file.locations().count(), 2);
+    assert_eq!(engine.index_rules(), file);
+    assert_eq!(
+        std::fs::read(config_path()).unwrap(),
+        settings_before,
+        "the settings file has no part in it"
+    );
+
+    // A new tab reads the file again, and finds the rules in use.
+    ui.press("escape");
+    ui.press(&cmd("t"));
+    ui.settle();
+    assert_eq!(engine.index_rules(), file);
+    let request = SearchRequest {
+        query: "quarterly".into(),
+        limit: 10,
+        ..Default::default()
+    };
+    assert!(engine.wait_ready(Duration::from_secs(20)));
+    assert_eq!(engine.search(&request).hits.len(), 1);
+
+    // The file is the next test's too.
+    std::fs::remove_file(index_rules_path()).unwrap();
+}
+
+#[gpui_kit::test]
+fn settings_says_when_the_index_rules_file_cant_be_read_and_apply_keeps_it(
+    cx: &mut TestAppContext,
+) {
+    let _turn = take_turn();
+    let fx = Fixture::new("rules-unreadable");
+    let mut ui = open_writing(cx, &fx.dir);
+    let engine = ui.engine();
+    let aside = fffinder_core::config::config_dir().join("index_rules.bad.json");
+    ui.press(&cmd(","));
+    assert!(
+        !ui.exists("rules-file-unreadable"),
+        "no file is nothing to say"
+    );
+    ui.press("escape");
+
+    std::fs::write(index_rules_path(), "{ a typo").unwrap();
+    type_a_rule(&mut ui);
+    let line = ui.snapshot("rules-file-unreadable");
+    assert!(line.visible());
+    let said = line.label().unwrap_or_default().to_string();
+    assert!(
+        said.contains("index_rules.json can’t be read") && said.contains("index_rules.bad.json"),
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(index_rules_path()).unwrap(),
+        "{ a typo",
+        "what was written there is left alone until Apply"
+    );
+    assert!(!aside.exists());
+
+    // Apply writes a file that can be read, and keeps the other beside it.
+    let notes = ui.notification_count();
+    apply_rules(&mut ui);
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ a typo");
+    let file = LocationRules::read_from(&index_rules_path()).unwrap();
+    assert_eq!(file.of(&fx.dir).rules, ["!node_modules"]);
+    assert_eq!(engine.index_rules(), file);
+    assert_eq!(ui.notification_count(), notes + 1, "and says so");
+    assert!(!ui.exists("rules-file-unreadable"));
+
+    // The files are the next test's too.
+    std::fs::remove_file(aside).unwrap();
+    std::fs::remove_file(index_rules_path()).unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn index_rules_that_cant_be_written_are_not_applied(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _turn = take_turn();
+    let fx = Fixture::new("rules-write-fails");
+    let mut ui = open_writing(cx, &fx.dir);
+    let engine = ui.engine();
+    let folder = fffinder_core::config::config_dir();
+    let set_mode = |mode: u32| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    type_a_rule(&mut ui);
+    let notes = ui.notification_count();
+
+    // No temporary file can be made in a folder that can't be written.
+    set_mode(0o500);
+    apply_rules(&mut ui);
+    set_mode(0o700);
+
+    assert!(!index_rules_path().exists());
+    assert_eq!(engine.index_rules(), LocationRules::default());
+    assert_eq!(ui.notification_count(), notes + 1, "Settings says so");
+    assert_eq!(
+        ui.snapshot("root-rules-apply").disabled(),
+        None,
+        "the rule is still there to apply"
+    );
+
+    apply_rules(&mut ui);
+    assert_eq!(engine.index_rules().of(&fx.dir).rules, ["!node_modules"]);
+    std::fs::remove_file(index_rules_path()).unwrap();
+}
+
 #[gpui_kit::test]
 fn a_new_tab_ignores_a_file_it_cant_read(cx: &mut TestAppContext) {
     let _turn = take_turn();

@@ -870,10 +870,12 @@ impl Config {
 /// about to replace it, to `settings.bad.json` beside it. A later bad file gets
 /// `settings.bad-2.json` and so on, so it can't replace an earlier one. Moving
 /// works even on a file that can't be read, and can't leave half a copy.
-fn set_aside_bad_file(path: &Path) -> std::io::Result<()> {
+/// Returns where the file is now, for a caller that says so; `None` when
+/// there was no file.
+pub(crate) fn set_aside_bad_file(path: &Path) -> std::io::Result<Option<PathBuf>> {
     // No file means nothing to keep.
     if path.symlink_metadata().is_err() {
-        return Ok(());
+        return Ok(None);
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = path.parent().unwrap_or_else(|| Path::new(""));
@@ -887,7 +889,7 @@ fn set_aside_bad_file(path: &Path) -> std::io::Result<()> {
         path.display(),
         backup.display()
     );
-    Ok(())
+    Ok(Some(backup))
 }
 
 #[cfg(test)]

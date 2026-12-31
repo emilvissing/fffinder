@@ -103,7 +103,7 @@ The manual lists [every `fff` command](docs/manual.md#the-fff-nushell-module). O
 
 ## Limits
 
-- The index [skips some files](docs/manual.md#what-the-index-skips): hidden files, files in `.gitignore`, and folders such as `node_modules`. A search location can have [rules of its own](docs/manual.md#index-rules) that bring them back, set in a file for now.
+- The index [skips some files](docs/manual.md#what-the-index-skips): hidden files, files in `.gitignore`, and folders such as `node_modules`. A search location can have [rules of its own](docs/manual.md#index-rules) that bring them back, set on its row in Settings.
 - Searches can't filter by size or date. Use a Nushell filter on the results.
 - The first scan has to finish before searches return results. Later launches start from the saved index.
 - Only the macOS build gets daily use. CI tests Linux and Windows, but expect rough edges.

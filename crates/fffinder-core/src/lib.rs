@@ -35,6 +35,6 @@ pub use engine::{
 };
 pub use entry::FileEntry;
 pub use grouping::GroupKey;
-pub use index_rules::{IndexRules, LocationRules};
+pub use index_rules::{IndexRules, LocationRules, SavedRules};
 pub use kind::{FileKind, KindFilter};
 pub use listing::{SortKey, SortOrder};

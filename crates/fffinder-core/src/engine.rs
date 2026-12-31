@@ -1325,6 +1325,24 @@ impl Engine {
         })
     }
 
+    /// Whether `folder` is in a git repository, at its top or in a folder of
+    /// its working tree, as fff-search sees it. An index there holds hidden
+    /// files and skips no folder by name; one outside does neither. An index
+    /// that holds hidden and ignored files takes no notice of git, so its
+    /// [`RootStatus::git_repo`] is false wherever its folder is, and this
+    /// still tells. It asks the disk, so it isn't for a window's thread.
+    ///
+    /// # Arguments
+    ///
+    /// * `folder` - The folder, such as a search location
+    ///
+    /// # Returns
+    ///
+    /// `true` when a repository's working tree holds the folder
+    pub fn in_repository(folder: &Path) -> bool {
+        in_repository(folder)
+    }
+
     /// Rescan every root (for example after permissions changed). A root
     /// that has come into a git repository, or out of one, since its index
     /// was started is indexed from nothing: fff-search finds that out in a
@@ -7072,6 +7090,9 @@ mod tests {
         let (in_repo, in_git) = held_with(&dir.join("repo"), everything)?;
         assert!(!in_git);
         assert_eq!(in_repo, ["mark-git-ignored.txt", "mark.txt"]);
+        // Where the folder is can still be asked, which Settings does.
+        assert!(Engine::in_repository(&dir.join("repo")));
+        assert!(!Engine::in_repository(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

@@ -428,7 +428,9 @@ A folder outside every search location gets its own temporary index when you sea
 
 ### Index rules
 
-A search location can have rules of its own for what its index holds: to bring back a folder the index skips, to leave something out, or to index hidden and ignored files as well. Settings has no controls for them yet. Until it does, you set them by hand in `index_rules.json` in the settings folder, beside `settings.json` (see [Files, folders, and environment variables](#files-folders-and-environment-variables)). fffinder reads that file and never writes it. There is none until you make one, and a location that isn't in it is indexed as [What the index skips](#what-the-index-skips) says.
+A search location can have rules of its own for what its index holds: to bring back a folder the index skips, to leave something out, or to index hidden and ignored files as well. You set them in [Settings › Search locations](#search-locations): the arrow on a location's row opens its rules, and **Apply** puts them to work.
+
+fffinder keeps the rules in `index_rules.json` in the settings folder, beside `settings.json` (see [Files, folders, and environment variables](#files-folders-and-environment-variables)). Apply writes that file, and you can also write it by hand or from a script. The rest of this section describes the file and how a rule is read, which is the same wherever the rule was set. There is no file until a location has rules, and a location that isn't in it is indexed as [What the index skips](#what-the-index-skips) says.
 
 This file brings `Library/Preferences` back into the index of a home folder:
 
@@ -467,7 +469,7 @@ What a line can't do:
 - Match a name in other capitals. `!library/preferences` does nothing, also on a disk that opens the folder by either name.
 - Start with a space: such a line does nothing. A space at the end is dropped, an empty line does nothing, and a line that starts with `#` is a comment.
 - Bring back a folder by naming the folder above it or something in it. `!Library`, `!Library/Preferences/**`, and `!Library/Preferences/com.apple.finder.plist` all leave `Library/Preferences` skipped. Name the skipped folder itself.
-- Hold a NUL character. fff-search starts no index by such a line, so fffinder then indexes the location as one without rules, switches included.
+- Hold a NUL character. fff-search starts no index by such a line, so fffinder then indexes the location as one without rules, switches included. Settings leaves the character out of the lines it applies.
 - Tell you that it matched nothing. A line that is wrong and a line with nothing to do look the same.
 
 What the two switches bring in, and what they cost:
@@ -475,9 +477,11 @@ What the two switches bring in, and what they cost:
 - `index_hidden_and_ignored` set to `true` is the way to have a search find every file in a location. The index then holds hidden files and folders, what `.gitignore` files exclude, in the location and in every repository inside it, and the folders in the table. It still leaves out `.git` folders, what `.ignore` files exclude, and what your own `rules` leave out. fff-search can only do this by taking no notice of git in that location, so the location has no git status: the Git column stays blank for its files, `git:modified`, `git:untracked`, and `git:staged` find nothing in it, `git:clean` finds every file in it, as in a location that is in no repository, and **Rank recent git changes higher** does nothing there. The index also grows, in a home folder by all its caches, `node_modules` and build folders, which takes memory, makes the scan longer, and gives the watcher more to follow. Nobody has measured that on a real home folder yet. In search results a hidden file shows only with Show Hidden Files on, but a file with an ordinary name inside a hidden folder is listed either way.
 - `follow_ignore_files` set to `false` makes the `.ignore` files in the location count for nothing. It changes nothing else: hidden files, what `.gitignore` files exclude, and the folders in the table stay out unless the other switch is on.
 
-fffinder reads the file when it starts and again each time it opens a new window or tab, as it does `settings.json`. A location whose rules have changed is then indexed again from nothing by the new ones, and the other locations keep their index. Its saved index was made by the old rules and is deleted, so until the new scan ends a search finds nothing in that location; a search that is on screen runs again by itself. **Rescan** keeps a location's rules, and so do the switches in [Settings › Search engine](#search-engine). Removing a location in Settings leaves its entry in the file, where it waits for the folder to be a location again.
+fffinder reads the file when it starts, each time it opens a new window or tab, as it does `settings.json`, and each time Settings opens. A location whose rules have changed is then indexed again from nothing by the new ones, and the other locations keep their index. Its saved index was made by the old rules and is deleted, so until the new scan ends a search finds nothing in that location; a search that is on screen runs again by itself. **Rescan** keeps a location's rules, and so do the switches in [Settings › Search engine](#search-engine). Removing a location in Settings leaves its entry in the file, where it waits for the folder to be a location again.
 
-If the file can't be read as JSON of this shape, and one comma too many is enough, fffinder uses nothing of it: at launch every location is indexed without rules, and while fffinder runs the rules stay as they were. It says so only in its log, which no window shows yet. A field whose name is misspelt is passed over without a word. So check what an edit did: `fff status` in Nushell (see [The fff Nushell module](#the-fff-nushell-module)) lists each location with the rules it is indexed by, under `index_rules`, and with its file count.
+Apply in Settings reads the file first and changes only the entry of its own location. The rest is written back as it was: the entries of the other locations, those of folders that are no location, what you wrote there since fffinder last read it, which takes effect with the same Apply, and what fffinder doesn't read at all, such as a field with a misspelt name. The location's entry keeps its place in the file and the spelling of its path. An entry whose three fields are all at their defaults is taken out of the file.
+
+If the file can't be read as JSON of this shape, and one comma too many is enough, fffinder uses nothing of it: at launch every location is indexed without rules, and while fffinder runs the rules stay as they were. Settings says so in a line under the search locations, which names the file. Correct the file, or press Apply on a location's rules: Apply then moves the file aside as `index_rules.bad.json` (`index_rules.bad-2.json` when there is one already), so what you wrote is kept, writes a new file from the rules in use and the ones you applied, and tells you. A field whose name is misspelt is passed over without a word, and Settings can't show that. So check what a hand edit did: `fff status` in Nushell (see [The fff Nushell module](#the-fff-nushell-module)) lists each location with the rules it is indexed by, under `index_rules`, and with its file count.
 
 An fffinder from before the rules, 0.6.0 or older, doesn't know the file and indexes every location without rules. Version 0.6.0 also deletes the saved index of a location that has rules when it starts, which costs the next launch of this version one scan before searches are complete.
 
@@ -1092,20 +1096,36 @@ F2, Cut, Copy, and the Trash leave Favorites and Locations rows alone, so a key 
 
 ## Settings
 
-Cmd+, (or the gear in the sidebar footer, or Settings… in the Actions menu) opens Settings. Changes apply and save right away. **Done** closes it. Done has the keyboard when Settings opens, so Return closes it too; Tab moves to the other controls.
+Cmd+, (or the gear in the sidebar footer, or Settings… in the Actions menu) opens Settings. Changes apply and save right away, except a search location's index rules, which wait for their **Apply** button. **Done** closes it. Done has the keyboard when Settings opens, so Return closes it too; Tab moves to the other controls.
 
 ### Search locations
 
-"This Computer" searches these folders, and their indexes stay live while fffinder runs. Each row shows the folder and its file count, "indexing…" while it scans, or "finishing…" while fff-search reads its files after the scan. The X button stops indexing that folder.
+"This Computer" searches these folders, and their indexes stay live while fffinder runs. Each row shows the folder and its file count, "indexing…" while it scans, or "finishing…" while fff-search reads its files after the scan. The X button stops indexing that folder, and the arrow after it opens the folder's [index rules](#index-rules) under the row.
 
 On macOS the list ends with an **Applications** row. Its switch (on by default) finds apps by name in "This Computer" searches by reading `/Applications`, `/System/Applications`, `~/Applications`, and the folders directly inside them, such as `Utilities`, instead of indexing them. Finder shows an app as one item, so indexing the files inside every bundle only cost memory and minutes of reading. A new or removed app is noticed on the next search. To search inside app bundles, add `/Applications` with **Add Folder…**.
 
-- **Add Folder…** chooses another folder to index.
+- **Add Folder…** chooses another folder to index. It has no index rules, unless `index_rules.json` holds an entry for it, as it does for a folder that was a location before.
 - **Index Entire Disk** replaces the list with the whole disk (`/`, or `C:\` on Windows). The first scan takes longer and uses more memory.
-- **Reset** goes back to the defaults: your home folder, and on macOS the Applications switch on.
-- **Rescan** rebuilds the index.
+- **Reset** goes back to the defaults: your home folder, and on macOS the Applications switch on. It changes the list only. The index rules of every folder stay in their file, so a home folder that had rules keeps them.
+- **Rescan** rebuilds the index, by the same rules.
 
-A search location can also have rules of its own for what its index holds, such as a rule that brings back `Library/Preferences`. Settings has no controls for them yet: see [Index rules](#index-rules).
+The arrow at the end of a location's row opens that location's index rules under the row, and closes them again. One location's rules are open at a time, and Settings opens with all of them closed. Open, they show:
+
+| Control | What it does | Saved in `index_rules.json` as |
+| --- | --- | --- |
+| The first line | Says whether the folder is in a git repository, and what its index holds without rules, because the two cases differ: in a repository hidden files are indexed already and the ignore files in the folder decide what is left out; outside one, hidden files and folders such as `node_modules` are left out as well (see [What the index skips](#what-the-index-skips)). For a folder inside another search location it says that instead: the outer folder's index holds its files, by the outer folder's rules, and rules set on the inner one do nothing until it is indexed by itself. | |
+| Rules, one a line | Lines as in a `.gitignore`. A line leaves a folder or file out of the index. A line that starts with `!` brings back one the index skips: `!Library/Preferences` brings back that folder of a home folder. (In the search field `!` leaves out; in a rule it brings back.) A rule can't bring back a hidden file or folder; the switch below does that. [Index rules](#index-rules) has how a line is read and what it can't do. Spaces at either end of a line are dropped, and so are empty lines. | `rules` |
+| Index hidden and ignored files | Also indexes hidden files and folders, what `.gitignore` files exclude, and the folders the index skips by itself. The index can get much larger, and the Git column and the `git:` filters stop working for this folder. Off by default. | `index_hidden_and_ignored` |
+| Follow .ignore files | Leaves out what `.ignore` files in the folder exclude. On by default. | `follow_ignore_files` |
+| Apply | Puts the rules above to work. | |
+
+Nothing changes until you press **Apply**: every change has the whole folder scanned again, so fffinder doesn't start that on each key or switch. The line beside the button says when something is changed and not applied, and the button is dimmed when there is nothing to apply. Apply writes the folder's rules to `index_rules.json` and starts its index again by them; the other folders keep their indexes. The row counts the new scan, a search on screen runs again by itself, and until the scan ends a search finds nothing in that folder. If the file can't be written, nothing is applied and a notification says why.
+
+In the rules field Return starts a new line, Tab moves on to the switch under the field, and Escape closes Settings, as it does anywhere in it. Closing the rules, opening another folder's, or closing Settings drops what wasn't applied.
+
+The X button on a row leaves the folder's rules in the file, so they are back when the folder is added again.
+
+When `index_rules.json` is there and can't be read, a line under the list says so and names the file, and the rules in it aren't in use. The first Apply then keeps that file as `index_rules.bad.json` and writes a new one (see [Index rules](#index-rules)).
 
 ### Search engine
 
@@ -1295,7 +1315,7 @@ http get --unix-socket $sock 'http://localhost/v1/find?query=readme&limit=5'
 | Settings | `~/Library/Application Support/fffinder` | `~/.config/fffinder` | `%APPDATA%\fffinder` |
 | Data | `~/Library/Application Support/fffinder` | `$XDG_DATA_HOME/fffinder`, else `~/.local/share/fffinder` | `%LOCALAPPDATA%\fffinder` |
 
-The settings folder holds `settings.json`, `actions.nu`, `window.json`, which records where the last window was, and `index_rules.json` once you make it (see [Index rules](#index-rules)). It also holds `settings.bad.json` if a settings file ever couldn't be read; see [settings.json](#settingsjson). The data folder holds:
+The settings folder holds `settings.json`, `actions.nu`, `window.json`, which records where the last window was, and `index_rules.json` once a search location has index rules (see [Index rules](#index-rules)). It also holds `settings.bad.json` if a settings file ever couldn't be read (see [settings.json](#settingsjson)), and `index_rules.bad.json` if that happened to the rules file and Apply in Settings replaced it. The data folder holds:
 
 - `run/`: the socket and `server.json`, removed on a normal quit.
 - `gui/`: the frecency and search-history databases that rank Recents and repeat searches, and `indexes/`, the saved index of each search location (about 25 MB for 260,000 files). They hold file names, sizes, and dates, not contents, and only you can read them. Deleting them only makes the next launch wait for its scan.

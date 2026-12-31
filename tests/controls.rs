@@ -3589,6 +3589,502 @@ fn return_in_settings_closes_it_and_removes_no_search_location(cx: &mut TestAppC
     assert_eq!(roots(&ui), before);
 }
 
+/// The location whose index rules are open in Settings, and the rules as
+/// edited there.
+fn rules_open(ui: &mut Ui) -> Option<(PathBuf, fffinder_core::IndexRules)> {
+    let view = ui.view.clone();
+    ui.window(|_, cx| view.read(cx).open_index_rules(cx))
+}
+
+/// Whether an index holds a file by this name, hidden or not, once every
+/// index is built.
+fn indexed(ui: &mut Ui, name: &str) -> bool {
+    let engine = ui.engine();
+    assert!(engine.wait_ready(std::time::Duration::from_secs(20)));
+    let found = engine.search(&fffinder_core::SearchRequest {
+        query: name.into(),
+        limit: 20,
+        show_hidden: true,
+        ..Default::default()
+    });
+    found.hits.iter().any(|hit| hit.entry.name == name)
+}
+
+/// Press Apply under the index rules that are open, and wait for the index
+/// it starts.
+fn apply_rules(ui: &mut Ui) {
+    ui.click("root-rules-apply");
+    assert!(ui.engine().wait_ready(std::time::Duration::from_secs(20)));
+    ui.settle();
+}
+
+/// A folder the index skips until a rule brings it back, with one file.
+fn skipped_folder(dir: &std::path::Path, file: &str) {
+    std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+    std::fs::write(dir.join("node_modules").join(file), "1").unwrap();
+}
+
+const RULES_PARTS: [&str; 6] = [
+    "root-rules-git",
+    "root-rules-input",
+    "root-rules-hidden",
+    "root-rules-ignore-files",
+    "root-rules-state",
+    "root-rules-apply",
+];
+
+#[gpui_kit::test]
+fn a_locations_index_rules_stay_closed_until_asked_for(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-closed");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let opener = ("root-rules", 0usize);
+    // Controls below the locations, down to the last section, and Done.
+    let below = [
+        "add-root",
+        "follow-symlinks",
+        "ui-text-bigger",
+        "sidebar-list",
+    ];
+    let places = |ui: &mut Ui| below.map(|id| ui.snapshot(id).bounds());
+    ui.press(&cmd(","));
+    let closed = places(&mut ui);
+    let done = ui.snapshot("settings-done").bounds();
+    for id in RULES_PARTS {
+        assert!(!ui.exists(id), "{id} shows before it is asked for");
+    }
+    assert_eq!(rules_open(&mut ui), None);
+
+    ui.click(opener);
+    for id in RULES_PARTS {
+        assert!(ui.snapshot(id).visible(), "{id}");
+    }
+    assert_eq!(
+        rules_open(&mut ui),
+        Some((fx.dir.clone(), fffinder_core::IndexRules::default()))
+    );
+    assert_eq!(ui.snapshot("root-rules-hidden").checked(), Some(false));
+    assert_eq!(ui.snapshot("root-rules-ignore-files").checked(), Some(true));
+    assert_eq!(ui.snapshot("root-rules-apply").disabled(), Some(true));
+    let said = ui.snapshot("root-rules-git").label().map(str::to_string);
+    assert!(
+        said.as_deref()
+            .is_some_and(|said| said.starts_with("This folder is not in a git repository.")),
+        "{said:?}"
+    );
+    // The rules take their room under the row, and what follows makes way.
+    let height = ui.snapshot("root-rules-open").bounds().size.height;
+    assert!(height > px(100.), "{height:?}");
+    let open = places(&mut ui);
+    assert_eq!(open[0].origin.y, closed[0].origin.y + height);
+    assert_eq!(ui.snapshot("settings-done").bounds(), done);
+
+    ui.click(opener);
+    assert!(!ui.exists("root-rules-open"));
+    assert_eq!(places(&mut ui), closed, "closed, all is where it was");
+
+    // Settings opens with them closed, whatever was open when it closed.
+    ui.click(opener);
+    ui.press("escape");
+    assert!(!ui.dialog_open());
+    ui.press(&cmd(","));
+    assert!(!ui.exists("root-rules-open"));
+    assert_eq!(places(&mut ui), closed);
+    assert!(!ui.exists("rules-file-unreadable"));
+}
+
+#[gpui_kit::test]
+fn a_rule_applied_in_settings_brings_back_a_folder_the_index_skips(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-apply");
+    skipped_folder(&fx.dir, "quarterly.js");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let engine = ui.engine();
+    let none = fffinder_core::LocationRules::default();
+    let label = |ui: &mut Ui, id: gpui_kit::ElementId| ui.snapshot(id).label().map(str::to_string);
+    let status = || ("root-status", 0usize).into();
+    ui.press(&cmd("f"));
+    ui.type_text("quarterly");
+    assert!(ui.names().is_empty(), "{:?}", ui.names());
+
+    ui.press(&cmd(","));
+    assert_eq!(label(&mut ui, status()).as_deref(), Some("4 files"));
+    ui.click(("root-rules", 0usize));
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+
+    // Typed and not applied: the index is as it was.
+    assert_eq!(
+        label(&mut ui, "root-rules-state".into()).as_deref(),
+        Some("Changed, not applied yet. Apply scans this folder again.")
+    );
+    assert_eq!(ui.snapshot("root-rules-apply").disabled(), None);
+    ui.look_for_changes(2);
+    assert_eq!(engine.index_rules(), none);
+    assert!(!indexed(&mut ui, "quarterly.js"));
+    assert!(ui.names().is_empty(), "{:?}", ui.names());
+
+    apply_rules(&mut ui);
+    assert_eq!(
+        engine.index_rules().of(&fx.dir).rules,
+        ["!node_modules"],
+        "the engine has the rule"
+    );
+    assert!(indexed(&mut ui, "quarterly.js"));
+    let files = label(&mut ui, status());
+    assert!(
+        files.as_deref().is_some_and(|f| f.starts_with("5 files")),
+        "the row counts the new index: {files:?}"
+    );
+    assert_eq!(ui.snapshot("root-rules-apply").disabled(), Some(true));
+    assert_eq!(
+        label(&mut ui, "root-rules-state".into()).as_deref(),
+        Some("Rules take effect with Apply, which scans this folder again.")
+    );
+    // The search behind Settings runs again by itself.
+    ui.look_for_changes(2);
+    assert_eq!(ui.names(), ["quarterly.js"]);
+    assert!(ui.dialog_open(), "Apply keeps Settings open");
+
+    // Taking the rule away again takes the folder out again.
+    ui.click("root-rules-input");
+    ui.press(&cmd("a"));
+    ui.press("backspace");
+    apply_rules(&mut ui);
+    assert_eq!(engine.index_rules(), none);
+    assert!(!indexed(&mut ui, "quarterly.js"));
+    ui.look_for_changes(2);
+    assert!(ui.names().is_empty(), "{:?}", ui.names());
+}
+
+#[gpui_kit::test]
+fn rules_applied_as_they_are_closed_still_reach_the_index(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-apply-close");
+    skipped_folder(&fx.dir, "quarterly.js");
+    let mut ui = Ui::open(cx, &fx.dir);
+    assert_eq!(ui.read(|f| f.indexed_files()), 4);
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+
+    // The rules are closed, and then Settings, before they are handed on.
+    ui.click_without_settling("root-rules-apply");
+    ui.click(("root-rules", 0usize));
+    assert!(!ui.exists("root-rules-open"));
+    ui.press("escape");
+
+    assert!(indexed(&mut ui, "quarterly.js"));
+    ui.settle();
+    assert_eq!(
+        ui.read(|f| f.indexed_files()),
+        5,
+        "and the window counts the new index"
+    );
+}
+
+#[gpui_kit::test]
+fn each_index_rules_switch_does_what_it_says_once_applied(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-switches");
+    skipped_folder(&fx.dir, "quarterly.js");
+    std::fs::write(fx.path(".ignore"), "Roadmap.md\n").unwrap();
+    let mut ui = Ui::open(cx, &fx.dir);
+    let engine = ui.engine();
+    let held =
+        |ui: &mut Ui| [".secret", "quarterly.js", "Roadmap.md"].map(|name| indexed(ui, name));
+    let checked = |ui: &mut Ui| {
+        ["root-rules-hidden", "root-rules-ignore-files"].map(|id| ui.snapshot(id).checked())
+    };
+    assert_eq!(held(&mut ui), [false, false, false]);
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+
+    // Hidden files, and the folder the index skips by itself, come in. What
+    // the .ignore file names stays out.
+    ui.click("root-rules-hidden");
+    assert_eq!(checked(&mut ui), [Some(true), Some(true)]);
+    assert_eq!(
+        engine.index_rules(),
+        fffinder_core::LocationRules::default(),
+        "a switch waits for Apply too"
+    );
+    assert_eq!(held(&mut ui), [false, false, false]);
+    apply_rules(&mut ui);
+    assert!(engine.index_rules().of(&fx.dir).index_hidden_and_ignored);
+    assert_eq!(held(&mut ui), [true, true, false]);
+
+    // Without .ignore files, that comes in as well.
+    ui.click("root-rules-ignore-files");
+    assert_eq!(checked(&mut ui), [Some(true), Some(false)]);
+    apply_rules(&mut ui);
+    assert_eq!(held(&mut ui), [true, true, true]);
+
+    // That switch alone brings in only what the .ignore file named.
+    ui.click("root-rules-hidden");
+    apply_rules(&mut ui);
+    let own = engine.index_rules().of(&fx.dir);
+    assert!(!own.index_hidden_and_ignored && !own.follow_ignore_files);
+    assert_eq!(held(&mut ui), [false, false, true]);
+
+    // Both back as they were is a location without rules.
+    ui.click("root-rules-ignore-files");
+    apply_rules(&mut ui);
+    assert_eq!(
+        engine.index_rules(),
+        fffinder_core::LocationRules::default()
+    );
+    assert_eq!(held(&mut ui), [false, false, false]);
+}
+
+#[gpui_kit::test]
+fn index_rules_say_whether_their_location_is_in_a_git_repository(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-git");
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&fx.dir)
+        .output()
+        .expect("git runs");
+    assert!(git.status.success(), "{git:?}");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let said = |ui: &mut Ui| ui.snapshot("root-rules-git").label().map(str::to_string);
+    let in_repository = "This folder is in a git repository. Without rules, its index holds hidden";
+    assert!(indexed(&mut ui, ".secret"), "an index in a repository");
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+    let line = said(&mut ui).unwrap_or_default();
+    assert!(line.starts_with(in_repository), "{line}");
+
+    // An index that holds hidden and ignored files takes no notice of git
+    // and says its folder is in no repository. The line goes by the folder.
+    ui.click("root-rules-hidden");
+    apply_rules(&mut ui);
+    let status = ui.engine().status();
+    assert!(status.iter().all(|root| !root.git_repo), "{status:?}");
+    ui.click(("root-rules", 0usize));
+    ui.click(("root-rules", 0usize));
+    let line = said(&mut ui).unwrap_or_default();
+    assert!(line.starts_with(in_repository), "{line}");
+}
+
+#[gpui_kit::test]
+fn index_rules_of_a_location_inside_another_say_whose_rules_count(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-inside");
+    skipped_folder(&fx.path("Projects"), "inner-module.js");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let both = vec![fx.dir.clone(), fx.path("Projects")];
+    ui.update(|f, _, cx| f.set_search_roots(both, cx));
+    let said = |ui: &mut Ui| {
+        let line = ui.snapshot("root-rules-git").label().map(str::to_string);
+        line.unwrap_or_default()
+    };
+    let outer = fx.dir.file_name().unwrap().to_string_lossy().into_owned();
+    ui.press(&cmd(","));
+
+    // The folder inside has no index of its own, and its row no file count.
+    assert!(!ui.exists(("root-status", 1usize)));
+    ui.click(("root-rules", 1usize));
+    let line = said(&mut ui);
+    assert!(
+        line.starts_with("This folder is inside ") && line.contains(&outer),
+        "{line}"
+    );
+    assert!(line.ends_with("until this folder is indexed by itself."));
+    // As the line says: a rule that would bring the folder back does nothing.
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+    apply_rules(&mut ui);
+    assert!(!indexed(&mut ui, "inner-module.js"));
+
+    // The outer location's rules are the ones that count for it.
+    ui.click(("root-rules", 0usize));
+    let line = said(&mut ui);
+    assert!(
+        line.starts_with("This folder is not in a git repository."),
+        "{line}"
+    );
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+    apply_rules(&mut ui);
+    assert!(indexed(&mut ui, "inner-module.js"));
+
+    // By itself the folder is indexed by the rules it was given.
+    ui.click(("remove-root", 0usize));
+    assert!(indexed(&mut ui, "inner-module.js"));
+    ui.click(("root-rules", 0usize));
+    let line = said(&mut ui);
+    assert!(
+        line.starts_with("This folder is not in a git repository."),
+        "{line}"
+    );
+}
+
+#[gpui_kit::test]
+fn applying_one_locations_index_rules_leaves_the_other_location_alone(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-two");
+    let other = Fixture::new("rules-two-other");
+    skipped_folder(&fx.dir, "first-module.js");
+    skipped_folder(&other.dir, "second-module.js");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let engine = ui.engine();
+    let both = vec![fx.dir.clone(), other.dir.clone()];
+    ui.update(|f, _, cx| f.set_search_roots(both.clone(), cx));
+    let brings_back = fffinder_core::IndexRules {
+        rules: vec!["!node_modules".into()],
+        ..Default::default()
+    };
+    ui.press(&cmd(","));
+
+    // A location that was just added has no rules.
+    ui.click(("root-rules", 1usize));
+    assert_eq!(
+        rules_open(&mut ui),
+        Some((other.dir.clone(), fffinder_core::IndexRules::default()))
+    );
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+    apply_rules(&mut ui);
+    assert!(indexed(&mut ui, "second-module.js"));
+    assert!(!indexed(&mut ui, "first-module.js"), "its own rules only");
+
+    // The first location's rules open in place of the second's, and are its
+    // own: none.
+    ui.click(("root-rules", 0usize));
+    assert_eq!(
+        rules_open(&mut ui),
+        Some((fx.dir.clone(), fffinder_core::IndexRules::default()))
+    );
+    // Nothing watches these folders, so only an index that is built again
+    // holds a file made after it was built.
+    std::fs::write(fx.path("later-first.txt"), "1").unwrap();
+    std::fs::write(other.path("later-second.txt"), "1").unwrap();
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+    apply_rules(&mut ui);
+    assert!(indexed(&mut ui, "first-module.js"));
+    assert!(indexed(&mut ui, "later-first.txt"), "indexed again");
+    assert!(
+        !indexed(&mut ui, "later-second.txt"),
+        "the other location kept its index"
+    );
+    assert_eq!(engine.index_rules().of(&other.dir), brings_back);
+    assert!(indexed(&mut ui, "second-module.js"));
+
+    // The second location's row shows the rules it was given.
+    ui.click(("root-rules", 1usize));
+    assert_eq!(
+        rules_open(&mut ui),
+        Some((other.dir.clone(), brings_back.clone()))
+    );
+
+    // A location that is removed takes its open rules with its row, and has
+    // them again when it is added again.
+    ui.click(("remove-root", 1usize));
+    assert!(!ui.exists("root-rules-open"));
+    assert_eq!(rules_open(&mut ui), None);
+    assert!(!indexed(&mut ui, "second-module.js"));
+    ui.update(|f, _, cx| f.set_search_roots(both.clone(), cx));
+    assert!(indexed(&mut ui, "second-module.js"));
+    ui.click(("root-rules", 1usize));
+    assert_eq!(rules_open(&mut ui), Some((other.dir.clone(), brings_back)));
+}
+
+#[gpui_kit::test]
+fn return_in_the_rules_field_makes_a_new_line_and_tab_leaves_the_field(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-keys");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let lines = |ui: &mut Ui| rules_open(ui).map(|(_, rules)| rules.rules);
+    let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+    ui.click("root-rules-input");
+
+    ui.type_text("!node_modules");
+    ui.press("enter");
+    assert!(ui.dialog_open(), "Return in the field isn't Done");
+    ui.type_text("Projects");
+    assert_eq!(
+        lines(&mut ui).as_deref(),
+        Some(&["!node_modules".to_string(), "Projects".to_string()][..])
+    );
+
+    // Tab goes on to the switch under the field, and Shift+Tab comes back.
+    ui.press("tab");
+    assert!(on(&mut ui, "root-rules-hidden"));
+    ui.type_text("x");
+    ui.press("shift-tab");
+    ui.type_text("/atlas");
+    assert_eq!(
+        lines(&mut ui).as_deref(),
+        Some(&["!node_modules".to_string(), "Projects/atlas".to_string()][..])
+    );
+    assert_eq!(
+        ui.engine().index_rules(),
+        fffinder_core::LocationRules::default(),
+        "none of it is applied"
+    );
+
+    // Escape in the field closes Settings, and what wasn't applied is gone.
+    ui.press("escape");
+    assert!(!ui.dialog_open(), "Escape closes Settings");
+    ui.press(&cmd(","));
+    assert_eq!(lines(&mut ui), None);
+    ui.click(("root-rules", 0usize));
+    assert_eq!(lines(&mut ui), Some(Vec::new()));
+
+    // Done still has the keyboard when Settings opens, and Return is Done.
+    ui.press("escape");
+    ui.press(&cmd(","));
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+}
+
+#[gpui_kit::test]
+fn index_rules_can_be_reached_at_a_bigger_text_size_in_a_small_window(cx: &mut TestAppContext) {
+    let fx = Fixture::new("rules-bigger-text");
+    skipped_folder(&fx.dir, "quarterly.js");
+    let mut ui = Ui::open(cx, &fx.dir);
+    // The size a window opens at, and the text one step up.
+    ui.resize(1100., 700.);
+    ui.update(|f, _, cx| f.step_ui_scale(1., cx));
+    assert_eq!(ui.read(|f| f.config().ui_scale), 1.1);
+    ui.press(&cmd(","));
+    ui.click(("root-rules", 0usize));
+    ui.click("root-rules-input");
+    ui.type_text("!node_modules");
+
+    // The wheel over the field turns the dialog, which brings up what the
+    // window's edge cut off.
+    let before = ui.snapshot("root-rules-apply").bounds().origin.y;
+    ui.scroll("root-rules-input", point(px(0.), px(-120.)));
+    assert_eq!(
+        ui.snapshot("root-rules-apply").bounds().origin.y,
+        before - px(120.)
+    );
+    let done = ui.snapshot("settings-done").bounds();
+    for id in RULES_PARTS.into_iter().skip(1) {
+        let part = ui.snapshot(id);
+        assert!(part.visible(), "{id}");
+        assert!(
+            part.bounds().bottom() <= done.top(),
+            "{id} is above Done: {:?}",
+            part.bounds()
+        );
+    }
+    ui.click("root-rules-hidden");
+    ui.click("root-rules-ignore-files");
+    apply_rules(&mut ui);
+    assert_eq!(
+        ui.engine().index_rules().of(&fx.dir),
+        fffinder_core::IndexRules {
+            rules: vec!["!node_modules".into()],
+            index_hidden_and_ignored: true,
+            follow_ignore_files: false,
+        }
+    );
+
+    assert!(ui.snapshot("settings-done").visible());
+    ui.click("settings-done");
+    assert!(!ui.dialog_open());
+}
+
 #[gpui_kit::test]
 fn settings_text_sizes(cx: &mut TestAppContext) {
     let fx = Fixture::new("text-sizes");
