@@ -1,6 +1,6 @@
 # Saved for later
 
-40 improvements that are written up and not built. Each was found by reading the code; those marked
+41 improvements that are written up and not built. Each was found by reading the code; those marked
 "verified" were checked against the code by a second reviewer before any work started, and those marked
 "found in review" were found while another change was being reviewed and have not had that second check.
 Highest value first. The full write-up of each, with the verifier's plan, is `briefs/<id>.json`.
@@ -43,6 +43,7 @@ Highest value first. The full write-up of each, with the verifier's plan, is `br
 | 2 | S | ui | [The Actions menu opens scrolled past New Folder, New File… and New Tab when it doesn't fit and Preview Pane or Split View is on](#actions-menu-opens-scrolled) | found in review |
 | 2 | M | search | [Temporary indexes for folders outside the search locations: no progress shown, rebuilt for every subfolder, and discarded indexes keep working](#adhoc-index-feedback) | verified |
 | 2 | S | ui | [After a file operation during a search, every result is checked on disk on the window's thread](#files-changed-off-thread) | found in review |
+| 2 | S | search | [With Follow symbolic links on, a folder that is in a location under two names is indexed under one of them only](#followed-links-one-name) | found in review |
 | 2 | S | ui | [Get Info: stop adding up a folder when the panel closes](#get-info-stop-walk) | verified |
 | 2 | S | ui | [The path bar rescans /Volumes on the window's thread every frame (macOS)](#path-bar-no-io) | verified |
 | 2 | S | ui | [Page Up/Down and Cmd+=/−/0 act on the wrong thing when the item isn't a PDF or Quick Look has its own window](#preview-page-keys) | verified |
@@ -2019,6 +2020,22 @@ Value 2 of 5, size S, ui, perf.
 **Tests.** A headless UI test: during a search, trash (or rename away) one result; after settling, that row is gone and the others stay; an answer for an older search generation is ignored (start a new search before the check answers). Existing file_ops tests keep passing.
 
 **Risks.** The row of a file that was just trashed must still disappear promptly, in the same settle as before from a test's point of view. A check that answers after the search changed must not touch the new results. Selection after the operation (the `select` argument) must still work.
+
+## followed-links-one-name
+
+**With Follow symbolic links on, a folder that is in a location under two names is indexed under one of them only**
+
+Value 2 of 5, size S, search, bug.
+
+**Problem.** Seen on fff-search's zlob walker, which fffinder builds with since the index rules work (31 Dec 2026). With Follow symbolic links on, a folder that is in a search location both under its own name and through a link is indexed once, under whichever name the walk reaches first: the name fewer folders down wins, and between two equally far down the choice changed from scan to scan on the Mac (the real name 6 of 8 scans, the link 2). Search Only in that folder then works through one name only. fff-search's first walker held the folder under both names. With the setting off nothing changes. The owner decided on 31 Dec to accept and document this and to take it upstream.
+
+**Proposal.** Report it to fff-search (dmtrKovalenko/fff): with follow_symlinks, zlob indexes a folder reachable under two names once, under whichever name it reaches first, and between two names equally far down the choice changes from scan to scan; ask for both names, or for a fixed choice. Only the owner files issues. If upstream keeps it, the engine could make a search of a folder also look under the link names that lead to it; that needs its own design.
+
+**Tests.** The engine test a_folder_given_through_a_link_is_searched_where_the_index_has_it pins what holds now: exactly one of the two names holds the file. It becomes strict again when the walker holds both.
+
+**Risks.** The choice between two equally deep names is a race in the walker, so a test that expects one of them fails some of the time.
+
+**Notes from later reviews.** Accepted and documented by the owner's decision of 31 Dec 2026 (decision 14). The manual's Follow symbolic links row says it. Not reported upstream: no issue is opened unless the owner asks.
 
 ## get-info-stop-walk
 

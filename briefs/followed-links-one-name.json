@@ -1,0 +1,27 @@
+{
+ "id": "followed-links-one-name",
+ "title": "With Follow symbolic links on, a folder that is in a location under two names is indexed under one of them only",
+ "area": "search",
+ "kind": "bug",
+ "problem": "Seen on fff-search's zlob walker, which fffinder builds with since the index rules work (31 Dec 2026). With Follow symbolic links on, a folder that is in a search location both under its own name and through a link is indexed once, under whichever name the walk reaches first: the name fewer folders down wins, and between two equally far down the choice changed from scan to scan on the Mac (the real name 6 of 8 scans, the link 2). Search Only in that folder then works through one name only. fff-search's first walker held the folder under both names. With the setting off nothing changes. The owner decided on 31 Dec to accept and document this and to take it upstream.",
+ "proposal": "Report it to fff-search (dmtrKovalenko/fff): with follow_symlinks, zlob indexes a folder reachable under two names once, under whichever name it reaches first, and between two names equally far down the choice changes from scan to scan; ask for both names, or for a fixed choice. Only the owner files issues. If upstream keeps it, the engine could make a search of a folder also look under the link names that lead to it; that needs its own design.",
+ "files": [
+  "crates/fffinder-core/src/engine.rs",
+  "docs/manual.md"
+ ],
+ "original_test_plan": "The engine test a_folder_given_through_a_link_is_searched_where_the_index_has_it pins what holds now: exactly one of the two names holds the file. It becomes strict again when the walker holds both.",
+ "original_risks": "The choice between two equally deep names is a race in the walker, so a test that expects one of them fails some of the time.",
+ "raised_by": [
+  "review of the index rules work, 31 Dec 2026"
+ ],
+ "verifier": {
+  "verdict": "confirmed",
+  "user_value": 2,
+  "effort": "S",
+  "claim_check": "Run on the Mac by the walker's builder with probes (a link one folder down against a folder two down, and the reverse, 5 of 5 each; both two folders down, 8 scans) and pinned by the changed test.",
+  "implementation_notes": "See the proposal.",
+  "test_plan": "See original.",
+  "risks": "See original."
+ },
+ "orchestrator_notes": "Accepted and documented by the owner's decision of 31 Dec 2026 (decision 14). The manual's Follow symbolic links row says it. Not reported upstream: no issue is opened unless the owner asks."
+}

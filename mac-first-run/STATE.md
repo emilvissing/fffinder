@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 31 Dec 2026, 01:27 (the Mac's local time).
+Last updated: 31 Dec 2026, 01:51 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -123,25 +123,39 @@ before and eleven new, none missing), the 24 `term` tests.
     followed links. A probe file ran the rule semantics the research had only read; all came out as read, and
     `!Library/Preferences` brings that folder back for a home-folder location.
   - Both branches are on the fork, pushed with plain pushes on 31 Dec at the owner's word ("Push both").
-  - The engine side is built on `index-rules-per-location`, in two commits that are LOCAL to the Mac and under
-    review as this is written (01:30 on 31 Dec). They are not pushed, because the reviewer may still amend them
-    and the branch below them is already on the fork:
-    - `11374c6` build on fff-search's zlob walker and keep what an index skips. fffinder passes its own copy of
-      the built-in list as rules (19 on macOS, of the form `**/<name>/`) to every index that is not in a git
+  - **The engine side is built, reviewed and on the fork**: `index-rules-per-location` is at `60a4297`, pushed with
+    a plain push on 31 Dec at 01:55. `index-rules/engine.md` has the record of both commits and of their review.
+    - `037bfb4` build on fff-search's zlob walker and keep what an index skips. fffinder passes its own copy of
+      the built-in list as rules (19 on macOS, of the form `**/<name>`) to every index that is not in a git
       repository, which it asks fff-search itself. Four pins are renamed to what holds now; the followed-links
-      test accepts either name, since the folder is held under whichever the walk reaches first. Rescan also
+      test accepts either name, since the folder is held under whichever name the walk reaches first. Rescan also
       re-reads whether a location is in a repository (added unasked). Zig must be on the PATH to build.
-    - `fed9ebc` give each search location index rules of its own, set in a file: `index_rules.json` beside
+    - `60a4297` give each search location index rules of its own, set in a file: `index_rules.json` beside
       `settings.json`, `{"locations": {"<path as in search_roots>": {"rules": ["!Library/Preferences"],
       "index_hidden_and_ignored": false, "follow_ignore_files": true}}}`. The engine restarts only that
-      location's index when its rules change; a saved index goes by its rules, and the key of a location without
-      rules is byte for byte today's; `GET /v1/status` and `fff status` show the rules each index runs by (added
-      unasked, since no window says yet that a file could not be read).
-  - Not built: the rows in Settings (decided for a later session). The Search Syntax footer in
-    `src/finder/dialogs.rs` still says hidden files are only indexed inside git repositories.
-  - Open with the owner: Zig on CI and the release runners; the prebuilt zlob library's minimum of macOS 15
-    against the bundle's 12; the names of the two switches; whether Rescan's re-reading of the repository question
-    and the new status field stay.
+      location's index when its rules change, and the search on screen runs again; a saved index goes by its
+      rules, and the key of a location without rules is byte for byte today's; `GET /v1/status` and `fff status`
+      show the rules each index runs by (added unasked, since no window says yet that a file could not be read).
+    - How it was made: two builders, then a reviewer who took each part out again and saw its tests fail. It
+      found one real gap (with links followed, a link named as a listed folder was walked into below the top of
+      a location) and repaired it, moved a flaky test's fix into the commit it belongs to, and corrected two
+      sentences of the manual. Checked again afterwards, apart from the reviewer: format, clippy with and
+      without `term`, the whole suite three times (940 of 940: the 915 of `36ae9f2`, five of them renamed, and
+      25 new), the 24 `term` tests.
+  - **Open with the owner:**
+    - A fifth difference from 0.6.0, which the owner has not accepted yet: outside git, a plain file that has
+      the name of a skipped folder is left out of the index too (a file named `venv` or `node_modules` anywhere,
+      a file `debug` in a folder `target`). For names without a slash it comes from fff-search; for names with a
+      slash the reviewer chose it over walking into links of those names.
+    - Zig on CI and the release runners; the prebuilt zlob library's minimum of macOS 15 against the bundle's 12.
+    - The names of the two switches (free to change only until a rules file exists on a disk); whether Rescan's
+      re-reading of the repository question and the new status field stay.
+  - **Not built:** the rows in Settings (decided for a later session), and with them the Search Syntax footer in
+    `src/finder/dialogs.rs`, which still says hidden files are only indexed inside git repositories. No window
+    says when the rules file could not be read; `fff status` is the only check.
+  - **Not run:** the real app, a real home folder (scan time, memory and macOS access prompts with Library folders
+    indexed are unknown), Linux, Windows.
+  - In the backlog: `briefs/followed-links-one-name.json`, to take upstream.
 
 ## The owner's decisions on 30 Dec, on the Mac
 
