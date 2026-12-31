@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 31 Dec 2026, 01:51 (the Mac's local time).
+Last updated: 31 Dec 2026, 02:29 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -124,7 +124,7 @@ before and eleven new, none missing), the 24 `term` tests.
     `!Library/Preferences` brings that folder back for a home-folder location.
   - Both branches are on the fork, pushed with plain pushes on 31 Dec at the owner's word ("Push both").
   - **The engine side is built, reviewed and on the fork**: `index-rules-per-location` is at `60a4297`, pushed with
-    a plain push on 31 Dec at 01:55. `index-rules/engine.md` has the record of both commits and of their review.
+    a plain push on 31 Dec at 01:51. `index-rules/engine.md` has the record of both commits and of their review.
     - `037bfb4` build on fff-search's zlob walker and keep what an index skips. fffinder passes its own copy of
       the built-in list as rules (19 on macOS, of the form `**/<name>`) to every index that is not in a git
       repository, which it asks fff-search itself. Four pins are renamed to what holds now; the followed-links
@@ -150,9 +150,11 @@ before and eleven new, none missing), the 24 `term` tests.
     - Zig on CI and the release runners; the prebuilt zlob library's minimum of macOS 15 against the bundle's 12.
     - The names of the two switches (free to change only until a rules file exists on a disk); whether Rescan's
       re-reading of the repository question and the new status field stay.
-  - **Not built:** the rows in Settings (decided for a later session), and with them the Search Syntax footer in
-    `src/finder/dialogs.rs`, which still says hidden files are only indexed inside git repositories. No window
-    says when the rules file could not be read; `fff status` is the only check.
+  - **The rows in Settings are built and under review** (02:30 on 31 Dec): `70917aa` set a search location's index
+    rules on its row in settings, local on `index-rules-per-location` and, unreviewed, on the fork as
+    `index-rules-settings-unreviewed`. `index-rules/settings-rows.md` has what it is and how to pick it up if the
+    session was cut off. It also corrects the Search Syntax footer and shows a line when the rules file could not
+    be read.
   - **Not run:** the real app, a real home folder (scan time, memory and macOS access prompts with Library folders
     indexed are unknown), Linux, Windows.
   - In the backlog: `briefs/followed-links-one-name.json`, to take upstream.
