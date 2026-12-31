@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 21:50 (the Mac's local time).
+Last updated: 30 Dec 2026, 22:00 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -84,7 +84,26 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
 ## Not done
 
 - Nothing has been fixed: the owner is told what fails first.
-- The owner is being asked about the seven things, and about the two failing tests.
+- The fixes the owner chose (below) are not built yet.
+
+## The owner's decisions on 30 Dec, on the Mac
+
+Asked in two dialogs after the report of the first run; the owner took the recommended choice each time.
+
+1. Settings, Return or Space removes the first search location: **apply the patch** (Done gets the keyboard).
+2. The Full Disk Access dialog, Return or Space presses Don't Ask Again: **Return closes it, as before**. The
+   keyboard starts on OK; where the dialog has no OK (indexing waits for the choice), on Open System Settings.
+3. Delete Immediately and Empty Trash, Return and Space cancel: **Return deletes again**, as before the merge.
+4. A folder open in the list comes back empty after a quick Undo: **apply the patch**.
+5. The item menu scrolls: **show it whole**; it scrolls only when the window is too short for it.
+6. The Actions menu opens scrolled to its checked item: **leave it for now**, and note it in the backlog with the
+   two ways to fix it (Split View and Preview Pane first in the menu; or their state in the label, no checkmark).
+7. The first Tab from the files goes to the icon size slider: **Tab skips the slider**, as before.
+8. The two failing tests of upstream's: **fix the two tests**, so that both hold on the Mac and on CI. The app is
+   not changed: the explore view goes on showing what the installed Nushell gives.
+
+Also from the owner that evening: save the work often, since a usage limit can cut a session off, and push this
+notes branch to the fork after each checkpoint ("Yes please").
 - Step 3: no branch, no code. It opens with decisions that are the owner's: installing Zig on the Mac, the shape
   of the settings file, what a location without rules should hold once the walker has changed, and whether hidden
   files and files a `.gitignore` excludes count as "all relevant files".
