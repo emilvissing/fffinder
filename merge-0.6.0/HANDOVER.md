@@ -1,6 +1,6 @@
 # Handover: where the work stands
 
-Written on 30 Dec 2026 and last updated at 23:45 UTC, so that the work can be picked up from another machine or
+Written on 30 Dec 2026 and last updated on 31 Dec at 00:10 UTC, so that the work can be picked up from another machine or
 another session.
 
 ## The fork (emilvissing/fffinder)
@@ -103,9 +103,58 @@ Start it on a new branch off `search-ui-polish`.
   as context when undertaking this task".
 - Still standing from November: no pull request to upstream unless asked.
 
-## Continuing on another machine
+## Starting a new session on another machine
 
-A cloud session can be continued in a terminal with `claude --teleport` (or "Open in > Terminal" on claude.ai/code).
+On 31 Dec the owner chose to go on in a new Claude Code session on their Mac. Everything it needs is pushed: the
+code is on `search-ui-polish`, and the notes, records and write-ups are on this branch. Nothing else is needed from
+the cloud session.
+
+In a clone of `emilvissing/fffinder` with a clean working tree:
+
+    git fetch origin
+    git checkout search-ui-polish && git pull
+    git worktree add ../fffinder-notes search-ui-polish-notes
+
+Then start Claude Code there and give it this:
+
+> I'm continuing work on my fork of fffinder (emilvissing/fffinder) that a Claude Code cloud session did up to
+> 30 Dec 2026. Read the handover first: `../fffinder-notes/merge-0.6.0/HANDOVER.md`. That folder is a checkout of the
+> branch `search-ui-polish-notes`, which holds notes only: the rules the earlier work followed (`GUIDE.md`), a record
+> of every change (`done/`), the backlog (`later.md`, `briefs/`) and the reports of the merge (`merge-0.6.0/reports/`).
+>
+> State: `search-ui-polish` (`9ee5c9d`) has my 47 search and UI improvements with upstream's release 0.6.0 merged in.
+> It passed 882 tests on Linux and type-checks for macOS and Windows, but it has never been built or run on a Mac.
+>
+> Do this in order, and stop to ask me wherever the handover says a decision is mine:
+> 1. Build `search-ui-polish` here and run the whole suite. The handover lists the commands; it needs Rust 1.100 or
+>    newer and Nushell 0.116. Tell me what fails on macOS before you fix anything.
+> 2. Ask me about the seven things release 0.6.0 changed by accident (the handover's section "For the owner to
+>    decide"). A tested patch for two of them is in `merge-0.6.0/for-the-owner/`.
+> 3. Then the queued follow-up: index rules per search location (`briefs/index-rules-per-location.json`). Read the
+>    fff-search documentation first, as the write-up says: https://docs.rs/fff-search/latest/fff_search/ . Start it on
+>    a new branch off `search-ui-polish`.
+>
+> Rules that still stand: no pull request and no issue on fdncred/fffinder unless I ask; plain pushes only, never a
+> force-push; notes go on the notes branch, not into the code branch.
+
+What a new session should know that the handover's other sections do not say:
+
+- The earlier work was done by agents in pairs: one wrote a change with tests, a second assumed it was wrong, showed
+  that the tests fail without it, fixed what it found and only then landed it. `GUIDE.md` has the rules (house style,
+  the test requirement, the commit format with its `Changelog (...)` paragraph). Keep to them so the branch stays of
+  one piece.
+- A Mac is the first place this code runs outside a Linux container. Several tests return early on Linux (letter
+  case, names stored with accents the macOS way, the Full Disk Access dialog) and will really run there for the first
+  time. `report/owner.json` lists what the reviewers asked to be tried on a Mac in November.
+- The tools on this branch (`check.sh`, `shot.sh`, `xcheck.sh`) were written for the cloud container. `check.sh` is
+  three cargo commands and works anywhere; the others hold `/home/user/...` paths, and `xcheck.sh` is not needed on a
+  Mac, which can build for macOS itself.
+
+## The other way: carrying the cloud session over
+
+Instead of a new session, the cloud session itself can be continued in a terminal with `claude --teleport` (or
+"Open in > Terminal" on claude.ai/code). That brings the whole conversation along, which is very long by now; a new
+session that reads this file starts lighter.
 It carries the conversation and checks out what has been **pushed**; it needs a clean clone of this same repository
 and the same account. It does not carry uncommitted work, files outside the repository, installed tools, or agents
 that are still running. The session's own branch name (`exact-words-85vnvb`) is not where the work is: check out
