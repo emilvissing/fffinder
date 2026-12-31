@@ -39,7 +39,15 @@ impl Finder {
     pub fn ask_for_full_disk_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_before_dialog(window, cx);
         let view = cx.entity();
+        // Return goes to the button that has the keyboard, so the dialog
+        // opens with it on the one that decides nothing: OK, or Open System
+        // Settings while indexing waits and there is no OK.
+        let default = cx.focus_handle();
+        let first = std::cell::Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                default.focus(window, cx);
+            }
             let muted = cx.theme().muted_foreground;
             let held = disk_access::index_held(cx);
             dialog
@@ -99,13 +107,18 @@ impl Finder {
                             Button::new("disk-access-open")
                                 .primary()
                                 .label("Open System Settings")
+                                .when(held, |button| button.track_focus(&default))
                                 .on_click(|_, _, cx| {
                                     crate::system::open_url(disk_access::SETTINGS_URL, cx)
                                 }),
                         )
                         .when(!held, |footer| {
                             footer.child(
-                                DialogClose::new().child(Button::new("disk-access-ok").label("OK")),
+                                DialogClose::new().child(
+                                    Button::new("disk-access-ok")
+                                        .label("OK")
+                                        .track_focus(&default),
+                                ),
                             )
                         }),
                 )

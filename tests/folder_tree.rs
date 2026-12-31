@@ -969,6 +969,98 @@ fn missing_full_disk_access_opens_system_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn return_in_the_full_disk_access_dialog_closes_it_and_goes_on_asking(cx: &mut TestAppContext) {
+    let fx = Fixture::new("disk-access-return");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let asks = |ui: &Ui| ui.read(|f| f.config().ask_for_full_disk_access);
+    let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
+    assert!(asks(&ui));
+
+    // The dialog opens with the keyboard on OK, not on Don't Ask Again.
+    ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
+    assert!(ui.dialog_open());
+    ui.press("enter");
+    assert!(asks(&ui), "Return leaves the check at startup on");
+    assert!(!ui.dialog_open(), "Return is OK");
+    assert!(ui.system_calls().is_empty());
+
+    // Space changes nothing either, and leaves the dialog open.
+    ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
+    assert!(on(&mut ui, "disk-access-ok"));
+    ui.press("space");
+    assert!(asks(&ui), "Space leaves the check at startup on");
+    assert!(ui.dialog_open());
+    assert!(ui.system_calls().is_empty());
+
+    // Don't Ask Again is still there for Tab, on from OK past the close
+    // button, and Escape closes the dialog from wherever the keyboard is.
+    ui.press("tab");
+    ui.press("tab");
+    assert!(on(&mut ui, "disk-access-never"));
+    ui.press("escape");
+    assert!(!ui.dialog_open());
+    assert!(asks(&ui));
+    ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
+    ui.press("tab");
+    ui.press("tab");
+    ui.press("space");
+    assert!(!ui.dialog_open());
+    assert!(!asks(&ui), "Space on Don't Ask Again turns the check off");
+}
+
+#[gpui_kit::test]
+fn return_while_indexing_waits_for_full_disk_access_opens_system_settings(cx: &mut TestAppContext) {
+    let fx = Fixture::new("disk-access-held-return");
+    let mut ui = Ui::open(cx, &fx.dir);
+    let roots = |ui: &mut Ui| {
+        ui.cx
+            .read(|cx| cx.global::<fffinder::finder::AppState>().engine.roots())
+    };
+    let held = |ui: &mut Ui| ui.cx.read(fffinder::disk_access::index_held);
+    let asks = |ui: &Ui| ui.read(|f| f.config().ask_for_full_disk_access);
+    let on = |ui: &mut Ui, id: &'static str| ui.snapshot(id).focused() == Some(true);
+    let opened = SystemCall::OpenUrl(fffinder::disk_access::SETTINGS_URL.into());
+    // As startup leaves things when access is off and asking is on.
+    ui.cx.update(|cx| {
+        cx.global::<fffinder::finder::AppState>()
+            .engine
+            .set_roots(&[]);
+        cx.set_global(fffinder::disk_access::IndexHeld(true));
+    });
+
+    // While indexing waits the dialog has no OK, and opens with the keyboard
+    // on Open System Settings: Return decides nothing.
+    ui.update(|f, window, cx| f.ask_for_full_disk_access(window, cx));
+    assert!(ui.dialog_open());
+    assert!(!ui.exists("disk-access-ok"));
+    ui.press("enter");
+    assert_eq!(ui.system_calls(), std::slice::from_ref(&opened));
+    assert!(ui.dialog_open(), "opening Settings leaves the dialog up");
+    assert!(asks(&ui), "Return leaves the check at startup on");
+    assert!(held(&mut ui), "and indexing waiting");
+    assert!(roots(&mut ui).is_empty());
+
+    // Space presses the same button.
+    ui.press("space");
+    assert_eq!(ui.system_calls(), [opened.clone(), opened.clone()]);
+    assert!(ui.dialog_open());
+    assert!(asks(&ui) && held(&mut ui));
+
+    // Index Without It and Don't Ask Again are still there for Tab.
+    ui.press("shift-tab");
+    assert!(on(&mut ui, "disk-access-index"));
+    ui.press("shift-tab");
+    assert!(on(&mut ui, "disk-access-never"));
+    ui.press("tab");
+    ui.press("enter");
+    assert!(!ui.dialog_open());
+    assert!(!held(&mut ui));
+    assert_eq!(roots(&mut ui).len(), 1, "Index Without It starts indexing");
+    assert!(asks(&ui));
+    assert_eq!(ui.system_calls().len(), 2);
+}
+
+#[gpui_kit::test]
 fn indexing_waits_for_full_disk_access(cx: &mut TestAppContext) {
     let fx = Fixture::new("disk-access-held");
     let mut ui = Ui::open(cx, &fx.dir);
