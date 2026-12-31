@@ -5,7 +5,7 @@ Made in the night of 30 to 31 Dec 2026 on the owner's Mac, by one agent that had
 The owner had decided: start with the first steps, and stop before the design work. Nothing here is design, and
 nothing was changed to make a test pass.
 
-## The branches, both local to the Mac when this was written
+## The branches, both on the fork since 31 Dec (pushed at the owner's word)
 
 | Branch | At | What it is |
 | --- | --- | --- |
