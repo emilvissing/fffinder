@@ -5576,6 +5576,487 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An empty folder for one test of what an index holds.
+    fn index_dir(name: &str) -> std::io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("fff-index-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    /// Make each of `files`, paths inside `dir`, and the folders they are in.
+    fn make_files(dir: &Path, files: &[&str]) -> std::io::Result<()> {
+        for file in files {
+            let path = dir.join(file);
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::write(path, "1")?;
+        }
+        Ok(())
+    }
+
+    /// Make `dir` a git repository with nothing committed.
+    fn git_init(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir)
+            .output()?;
+        match git.status.success() {
+            true => Ok(()),
+            false => Err(format!("git init: {}", String::from_utf8_lossy(&git.stderr)).into()),
+        }
+    }
+
+    /// The files of the index of `location` that a search for `mark` finds,
+    /// hidden ones too, as sorted paths inside `location`, and whether
+    /// fff-search took the location to be in a git repository. Every file
+    /// these tests look for has `mark` in its name, so the paths are all of
+    /// them that the index holds.
+    fn held(location: &Path) -> Result<(Vec<String>, bool), Box<dyn std::error::Error>> {
+        let engine = engine_on(location, false)?;
+        let in_git = engine.status().first().is_some_and(|root| root.git_repo);
+        Ok((held_by(&engine, location)?, in_git))
+    }
+
+    /// [`held`], of the index `engine` has of `location`.
+    fn held_by(engine: &Engine, location: &Path) -> Result<Vec<String>, String> {
+        let found = engine.search(&SearchRequest {
+            query: "mark".into(),
+            limit: 100,
+            show_hidden: true,
+            files_only: true,
+            ..Default::default()
+        });
+        // A hit spells the location the way fff-search does, so its path
+        // inside is what follows the location's own name.
+        let top = location.file_name().ok_or("the location has no name")?;
+        let mut paths: Vec<String> = found
+            .hits
+            .iter()
+            .map(|hit| {
+                let inside: Vec<_> = hit
+                    .entry
+                    .path
+                    .iter()
+                    .skip_while(|part| *part != top)
+                    .skip(1)
+                    .map(|part| part.to_string_lossy())
+                    .collect();
+                inside.join("/")
+            })
+            .collect();
+        paths.sort();
+        Ok(paths)
+    }
+
+    #[test]
+    fn an_index_outside_git_skips_hidden_files_and_folders()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("hidden")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                ".mark.txt",
+                ".hidden/mark.txt",
+                "folder/mark.txt",
+                "folder/.mark.txt",
+                "folder/.hidden/mark.txt",
+            ],
+        )?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(paths, ["folder/mark.txt", "mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_outside_git_skips_node_modules_at_any_depth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("node-modules")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "node_modules/mark.js",
+                "node_modules/deeper/mark.js",
+                "a/b/mark.txt",
+                "a/b/node_modules/mark.js",
+            ],
+        )?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(paths, ["a/b/mark.txt", "mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_outside_git_skips_target_debug_at_any_depth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("target-debug")?;
+        make_files(
+            &dir,
+            &[
+                "target/mark.txt",
+                "target/debug/mark.txt",
+                "target/doc/mark.txt",
+                "a/b/target/mark.txt",
+                "a/b/target/debug/mark.txt",
+                "a/b/target/debug/deeper/mark.txt",
+            ],
+        )?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(
+            paths,
+            [
+                "a/b/target/mark.txt",
+                "target/doc/mark.txt",
+                "target/mark.txt"
+            ],
+            "only the folder named in the list is skipped, not `target`"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// A home folder, a folder of home folders such as `/Users`, and a
+    /// whole disk have a `Library` at the top, one folder down and two.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_index_outside_git_skips_library_preferences_and_caches_at_any_depth()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("library")?;
+        make_files(
+            &dir,
+            &[
+                "Library/mark.txt",
+                "Library/Fonts/mark.ttf",
+                "Library/Preferences/mark.plist",
+                "Library/Caches/mark.txt",
+                "someone/Library/mark.txt",
+                "someone/Library/Preferences/mark.plist",
+                "someone/Library/Caches/mark.txt",
+                "Users/someone/Library/mark.txt",
+                "Users/someone/Library/Preferences/mark.plist",
+                "Users/someone/Library/Caches/mark.txt",
+            ],
+        )?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(
+            paths,
+            [
+                "Library/Fonts/mark.ttf",
+                "Library/mark.txt",
+                "Users/someone/Library/mark.txt",
+                "someone/Library/mark.txt",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_outside_git_holds_what_a_gitignore_there_excludes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("stray-gitignore")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "mark-ignored.txt",
+                "ignored/mark.txt",
+                "folder/mark.txt",
+                "folder/mark-ignored.txt",
+                "folder/mark-inner.txt",
+            ],
+        )?;
+        std::fs::write(dir.join(".gitignore"), "mark-ignored.txt\nignored/\n")?;
+        std::fs::write(dir.join("folder/.gitignore"), "mark-inner.txt\n")?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(
+            paths,
+            [
+                "folder/mark-ignored.txt",
+                "folder/mark-inner.txt",
+                "folder/mark.txt",
+                "ignored/mark.txt",
+                "mark-ignored.txt",
+                "mark.txt",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_repository_in_a_location_outside_git_keeps_its_own_gitignore()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("nested-repository")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                "mark-ignored.txt",
+                "build/mark.txt",
+                "repo/mark.txt",
+                "repo/mark-ignored.txt",
+                "repo/build/mark.txt",
+                "repo/src/mark-ignored.txt",
+                "repo/.mark.txt",
+                "repo/node_modules/mark.js",
+                "repo/target/debug/mark.txt",
+            ],
+        )?;
+        git_init(&dir.join("repo"))?;
+        std::fs::write(dir.join("repo/.gitignore"), "mark-ignored.txt\nbuild/\n")?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(
+            paths,
+            [
+                "build/mark.txt",
+                "mark-ignored.txt",
+                "mark.txt",
+                "repo/mark.txt"
+            ],
+            "its rules end where it does, and inside it hidden files and \
+             the listed folders are skipped as they are around it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_of_a_repository_holds_hidden_files_and_skips_what_its_gitignore_excludes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("repository")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                ".mark.txt",
+                ".hidden/mark.txt",
+                "mark-ignored.txt",
+                "build/mark.txt",
+                "src/mark.txt",
+                "src/mark-ignored.txt",
+                "src/mark-inner.txt",
+            ],
+        )?;
+        git_init(&dir)?;
+        make_files(&dir, &[".git/mark.txt"])?;
+        std::fs::write(dir.join(".gitignore"), "mark-ignored.txt\nbuild/\n")?;
+        std::fs::write(dir.join("src/.gitignore"), "mark-inner.txt\n")?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(in_git);
+        assert_eq!(
+            paths,
+            [".hidden/mark.txt", ".mark.txt", "mark.txt", "src/mark.txt"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// The folders fff-search skips by name are skipped outside git only. A
+    /// global excludes file that named one would take it out here.
+    #[test]
+    fn an_index_of_a_repository_holds_node_modules_and_target_debug()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("repository-list")?;
+        let mut files = vec![
+            "mark.txt",
+            "node_modules/mark.js",
+            "target/debug/mark.txt",
+            "a/b/node_modules/mark.js",
+            "a/b/target/debug/mark.txt",
+        ];
+        if cfg!(target_os = "macos") {
+            files.extend(["Library/Caches/mark.txt", "Library/Preferences/mark.plist"]);
+        }
+        make_files(&dir, &files)?;
+        git_init(&dir)?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(in_git);
+        files.sort();
+        assert_eq!(paths, files);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_of_a_folder_in_a_repository_follows_the_gitignore_above_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("inside-repository")?;
+        make_files(
+            &dir,
+            &[
+                "mark-outside.txt",
+                "inside/mark.txt",
+                "inside/.mark.txt",
+                "inside/mark-ignored.txt",
+                "inside/build/mark.txt",
+                "inside/node_modules/mark.js",
+            ],
+        )?;
+        git_init(&dir)?;
+        std::fs::write(dir.join(".gitignore"), "mark-ignored.txt\nbuild/\n")?;
+        let (paths, in_git) = held(&dir.join("inside"))?;
+        assert!(in_git, "a folder in a repository counts as git");
+        assert_eq!(paths, [".mark.txt", "mark.txt", "node_modules/mark.js"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_skips_what_an_ignore_file_excludes_in_git_and_outside()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for in_repository in [false, true] {
+            let dir = index_dir("ignore-file")?;
+            make_files(
+                &dir,
+                &[
+                    "mark.txt",
+                    "mark-ignored.txt",
+                    "skipped/mark.txt",
+                    "folder/mark.txt",
+                    "folder/mark-ignored.txt",
+                    "folder/mark-inner.txt",
+                    "other/mark-inner.txt",
+                ],
+            )?;
+            if in_repository {
+                git_init(&dir)?;
+            }
+            std::fs::write(dir.join(".ignore"), "mark-ignored.txt\nskipped/\n")?;
+            std::fs::write(dir.join("folder/.ignore"), "mark-inner.txt\n")?;
+            let (paths, in_git) = held(&dir)?;
+            assert_eq!(in_git, in_repository);
+            assert_eq!(
+                paths,
+                ["folder/mark.txt", "mark.txt", "other/mark-inner.txt"],
+                "in a repository: {in_repository}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_outside_git_follows_an_ignore_file_above_its_location()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("ignore-above")?;
+        make_files(
+            &dir,
+            &[
+                "inside/mark.txt",
+                "inside/mark-ignored.txt",
+                "inside/skipped/mark.txt",
+                "inside/folder/mark-ignored.txt",
+            ],
+        )?;
+        std::fs::write(dir.join(".ignore"), "mark-ignored.txt\nskipped/\n")?;
+        let (paths, in_git) = held(&dir.join("inside"))?;
+        assert!(!in_git);
+        assert_eq!(paths, ["mark.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn an_ignore_file_outside_git_brings_back_the_hidden_entries_it_names()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("ignore-hidden")?;
+        make_files(
+            &dir,
+            &[
+                "mark.txt",
+                ".mark.txt",
+                ".mark-other.txt",
+                ".kept/mark.txt",
+                ".kept/.mark-other.txt",
+                ".other/mark.txt",
+                "folder/.mark.txt",
+            ],
+        )?;
+        std::fs::write(dir.join(".ignore"), "!.mark.txt\n!.kept/\n")?;
+        let (paths, in_git) = held(&dir)?;
+        assert!(!in_git);
+        assert_eq!(
+            paths,
+            [
+                ".kept/mark.txt",
+                ".mark.txt",
+                "folder/.mark.txt",
+                "mark.txt"
+            ],
+            "a hidden file in a folder that came back is still skipped"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_watched_index_outside_git_takes_in_of_what_is_new_what_a_scan_does()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = index_dir("watched")?;
+        let home = dir.join("home");
+        make_files(
+            &dir,
+            &[
+                "home/mark.txt",
+                "home/node_modules/mark.js",
+                "away/fresh/mark.txt",
+                "away/fresh/.mark.txt",
+                "away/fresh/node_modules/mark.js",
+                "away/fresh/target/debug/mark.txt",
+                "away/fresh/a/target/debug/mark.txt",
+            ],
+        )?;
+        let engine = engine_on(&home, true)?;
+        // fff-search starts watching once the index is finished.
+        wait_until("the index is watched", || engine.follow_changes());
+        make_files(
+            &home,
+            &[
+                "mark-new.txt",
+                ".mark-new.txt",
+                "node_modules/mark-new.js",
+                "target/debug/mark-new.txt",
+            ],
+        )?;
+        std::fs::rename(dir.join("away/fresh"), home.join("fresh"))?;
+        // A watcher answers in its own time, and in the order things
+        // happened. A file made once the index has an earlier one comes
+        // after everything above, so when the index has that one too, the
+        // watcher is through with the rest.
+        for last in ["mark-last.txt", "mark-very-last.txt"] {
+            make_files(&home, &[last])?;
+            wait_until("the watcher takes the file in", || {
+                held_by(&engine, &home).is_ok_and(|paths| paths.iter().any(|path| path == last))
+            });
+        }
+        let watched = held_by(&engine, &home)?;
+        assert_eq!(
+            watched,
+            [
+                "fresh/mark.txt",
+                "mark-last.txt",
+                "mark-new.txt",
+                "mark-very-last.txt",
+                "mark.txt",
+            ]
+        );
+        assert_eq!(watched, held(&home)?.0, "as a scan of the folder finds");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
     /// What a watcher reports of a file, as fff-search hands it over.
     fn reported(kind: WatchEventKind, path: &str, from: Option<&str>) -> WatchEvent {
         WatchEvent {
