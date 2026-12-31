@@ -1,0 +1,28 @@
+{
+ "id": "actions-menu-opens-scrolled",
+ "title": "The Actions menu opens scrolled past New Folder, New File… and New Tab when it doesn't fit and Preview Pane or Split View is on",
+ "area": "ui",
+ "kind": "bug",
+ "problem": "Found by the review of the merge of release 0.6.0 (merge-0.6.0/reports/review.md, 'actions-menu-opens-scrolled', severity 2 of 5) and one of the seven things that release changed by accident. In a window too short for the whole Actions menu (under about 520 pt at the default text size; the default 700 pt window with Text size raised; or a narrow toolbar, whose extra rows make the menu longer), with Preview Pane or Split View on, a click on the … button opens the menu with the checked item as its first row, and New Folder, New File… and New Tab above its edge. Before the merge it opened at its top. Cause: in GPUI Kit 1.1 a scrollable dropdown menu opens on its checked item (gpui-component 1.1.0 src/menu/popup_menu.rs, scroll_to_checked_item; context menus are exempt), and the Actions menu is `.scrollable(true)` with two checked toggles (src/finder/toolbar.rs, actions_menu: `.checked(split)`, `.checked(show_preview_pane)`). Upstream's main does the same.",
+ "proposal": "The kit has no public switch for this (its setter is pub(crate)), so every fix in the app changes the menu's design, and the owner chooses. Two ways: (1) put Split View and Preview Pane first in actions_menu, so that opening on the checked item is opening at the top; New Folder moves two rows down. (2) Say Show or Hide in the two labels, as Finder's View menu does, and drop `.checked(..)`; the order stays, and the labels change in the tests and in the manual. A third way lies outside the app: ask GPUI Kit for a public switch.",
+ "files": [
+  "src/finder/toolbar.rs",
+  "tests/controls.rs",
+  "docs/manual.md"
+ ],
+ "original_test_plan": "The reviewer's test, which was not kept and has to be written again: a window of 1100 by 420, Preview Pane on, a click on the … button, and the menu's first visible row is New Folder (the_actions_menu_opens_at_its_top: failed on a1a22ef and on main, passed on 5d53524). Assert on the items' snapshots, not with the harness's click_menu_item, which scrolls to an item that is out of view and would hide the fault. The same with Split View on, and with both.",
+ "original_risks": "The height at which the menu stops fitting varies with the text size and with how many toolbar buttons have moved into it, so test more than one size. The order and the labels of this menu are in the manual and in several tests.",
+ "raised_by": [
+  "review of the merge of release 0.6.0"
+ ],
+ "verifier": {
+  "verdict": "confirmed",
+  "user_value": 2,
+  "effort": "S",
+  "claim_check": "Reproduced with a test by the reviewer and again by the agent that settled the review, on the merge commit and on upstream's main; the same test passed before the merge. Not tried in the real app on a Mac.",
+  "implementation_notes": "See the proposal.",
+  "test_plan": "See original.",
+  "risks": "See original."
+ },
+ "orchestrator_notes": "Left as upstream has it by the owner's decision of 30 Dec 2026, on the Mac ('Leave it for now'), with the two ways to fix it written down here. The other six of the seven things were fixed that evening."
+}

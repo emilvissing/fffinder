@@ -1,7 +1,7 @@
 # First run on a Mac: where it stands
 
 Kept up to date while the work goes on, so that a session that is cut off can be picked up from here.
-Last updated: 30 Dec 2026, 22:00 (the Mac's local time).
+Last updated: 30 Dec 2026, 22:10 (the Mac's local time).
 
 The task is the owner's prompt in `merge-0.6.0/HANDOVER.md`: (1) build `search-ui-polish` on the Mac, run the whole
 suite, and say what fails before fixing anything; (2) ask the owner about the seven things release 0.6.0 changed by
@@ -84,7 +84,11 @@ accident; (3) index rules per search location, on a new branch off `search-ui-po
 ## Not done
 
 - Nothing has been fixed: the owner is told what fails first.
-- The fixes the owner chose (below) are not built yet.
+- The fixes the owner chose (below) are being built on a local branch `mac-fixes`, made from `search-ui-polish`
+  at `9ee5c9d`: one commit each, by two implementers and a reviewer who must show that each new test fails without
+  its fix. `search-ui-polish` moves only when that review has passed. Nothing of it is pushed yet.
+- The item the owner left, the Actions menu that opens scrolled, is in the backlog:
+  `briefs/actions-menu-opens-scrolled.json`, and in `later.md`.
 
 ## The owner's decisions on 30 Dec, on the Mac
 

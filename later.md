@@ -1,6 +1,6 @@
 # Saved for later
 
-39 improvements that are written up and not built. Each was found by reading the code; those marked
+40 improvements that are written up and not built. Each was found by reading the code; those marked
 "verified" were checked against the code by a second reviewer before any work started, and those marked
 "found in review" were found while another change was being reviewed and have not had that second check.
 Highest value first. The full write-up of each, with the verifier's plan, is `briefs/<id>.json`.
@@ -40,6 +40,7 @@ Highest value first. The full write-up of each, with the verifier's plan, is `br
 | 3 | S | ui | [Tree sidebar: the Down arrow can't get past the first Smart Folder, and a Smart Folder's row has no Cmd+click or middle-click](#tree-arrows-past-smart-folder) | found in review |
 | 3 | S | ui | [Type-to-select cannot contain a space: Space opens Quick Look in the middle of a name](#type-select-space) | verified |
 | 3 | M | ui | [Switching views loses the selected item: Columns drops it, Icons can scroll to the wrong rows](#view-switch-keeps-selection) | verified |
+| 2 | S | ui | [The Actions menu opens scrolled past New Folder, New File… and New Tab when it doesn't fit and Preview Pane or Split View is on](#actions-menu-opens-scrolled) | found in review |
 | 2 | M | search | [Temporary indexes for folders outside the search locations: no progress shown, rebuilt for every subfolder, and discarded indexes keep working](#adhoc-index-feedback) | verified |
 | 2 | S | ui | [After a file operation during a search, every result is checked on disk on the window's thread](#files-changed-off-thread) | found in review |
 | 2 | S | ui | [Get Info: stop adding up a folder when the panel closes](#get-info-stop-walk) | verified |
@@ -1892,6 +1893,22 @@ Drop the proposed reveal_in_place test (c): in the harness the dirty window is d
 Existing tests checked and unaffected: basics.rs 877-901, 922-949, 1013-1039 (nothing selected before the switch, cursor None), 1196-1211; controls.rs 520-559, 1289-1299, 1405-1412; finder.rs 143-150, 354-365; columns.rs 329-352.
 
 **Risks.** Icons fix is frame-order sensitive: re-issuing the scroll from a prepaint that precedes the virtual list (the existing canvas at views.rs:390, or a wrapper built like mod.rs:3372) is consumed against the stale layout in the same frame and silently does nothing; it must happen at render time or after the list child. The pending reveal must be cleared after one stable frame, or resizing the window in icon view would snap the scroll back to the selection. The proposal's shared `view_width` would regress Gallery/Columns -> Icons with the Preview Pane open (pane only exists in List/Icons), so it should not be implemented. Columns: carrying the cursor must not call `selection.select_only` (would collapse a multi-selection kept across views) and must be guarded by `effective_view() == Columns` (searching / Recents show the list while the mode is Columns). A selected folder now opens a second pane and spawns one directory listing on each switch to Columns (matches Finder, cheap). Gallery's auto-selected first item will now also be carried into Columns, consistent with how it already carries into List/Icons. Could not run cargo here, so the frame trace is from reading gpui-pre app.rs:2156-2170 and virtual_list.rs:597-739, not from an executed test.
+
+## actions-menu-opens-scrolled
+
+**The Actions menu opens scrolled past New Folder, New File… and New Tab when it doesn't fit and Preview Pane or Split View is on**
+
+Value 2 of 5, size S, ui, bug.
+
+**Problem.** Found by the review of the merge of release 0.6.0 (merge-0.6.0/reports/review.md, 'actions-menu-opens-scrolled', severity 2 of 5) and one of the seven things that release changed by accident. In a window too short for the whole Actions menu (under about 520 pt at the default text size; the default 700 pt window with Text size raised; or a narrow toolbar, whose extra rows make the menu longer), with Preview Pane or Split View on, a click on the … button opens the menu with the checked item as its first row, and New Folder, New File… and New Tab above its edge. Before the merge it opened at its top. Cause: in GPUI Kit 1.1 a scrollable dropdown menu opens on its checked item (gpui-component 1.1.0 src/menu/popup_menu.rs, scroll_to_checked_item; context menus are exempt), and the Actions menu is `.scrollable(true)` with two checked toggles (src/finder/toolbar.rs, actions_menu: `.checked(split)`, `.checked(show_preview_pane)`). Upstream's main does the same.
+
+**Proposal.** The kit has no public switch for this (its setter is pub(crate)), so every fix in the app changes the menu's design, and the owner chooses. Two ways: (1) put Split View and Preview Pane first in actions_menu, so that opening on the checked item is opening at the top; New Folder moves two rows down. (2) Say Show or Hide in the two labels, as Finder's View menu does, and drop `.checked(..)`; the order stays, and the labels change in the tests and in the manual. A third way lies outside the app: ask GPUI Kit for a public switch.
+
+**Tests.** The reviewer's test, which was not kept and has to be written again: a window of 1100 by 420, Preview Pane on, a click on the … button, and the menu's first visible row is New Folder (the_actions_menu_opens_at_its_top: failed on a1a22ef and on main, passed on 5d53524). Assert on the items' snapshots, not with the harness's click_menu_item, which scrolls to an item that is out of view and would hide the fault. The same with Split View on, and with both.
+
+**Risks.** The height at which the menu stops fitting varies with the text size and with how many toolbar buttons have moved into it, so test more than one size. The order and the labels of this menu are in the manual and in several tests.
+
+**Notes from later reviews.** Left as upstream has it by the owner's decision of 30 Dec 2026, on the Mac ('Leave it for now'), with the two ways to fix it written down here. The other six of the seven things were fixed that evening.
 
 ## adhoc-index-feedback
 
